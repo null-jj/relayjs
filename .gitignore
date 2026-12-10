@@ -28,3 +28,7 @@ artifacts/
 
 # Development CLI registry
 .relayjs/
+
+*.tsbuildinfo
+.native/
+.audit/

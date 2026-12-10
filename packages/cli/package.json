@@ -1,0 +1,33 @@
+{
+  "name": "relayjs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "relayjs: a trusted-peer registry for versioned artifacts using the Pear ecosystem",
+  "bin": {
+    "relay": "./dist/bin/relay.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/null-jj/relayjs.git"
+  },
+  "homepage": "https://github.com/null-jj/relayjs#readme",
+  "bugs": {
+    "url": "https://github.com/null-jj/relayjs/issues"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/bin/relay.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@relayjs/core": "workspace:*"
+  },
+  "files": [
+    "dist"
+  ]
+}

@@ -5,19 +5,18 @@ repository is public, so published releases and their assets are public. The npm
 manifest remains `private: true`: this workflow does not publish to npm.
 
 The package contains compiled TypeScript output, documentation, and runtime
-package metadata. Installers fetch native dependencies for the target machine.
-It requires Node.js 22+; this is not a standalone executable or a Bun runtime
-build. Experimental native patches, development tools, and local registry data
-are excluded. Packaged consumers do not run the repository's build scripts.
+package metadata. The release combines the CLI and core outputs, so installation
+does not depend on workspace links or a separately published core package. Installers fetch native dependencies for the target machine.
+It requires Node.js 22.13+. Development tools and local registry data are excluded. Packaged consumers do not run the repository's build scripts.
 
 ## Build and verify locally
 
 ```sh
-bun install --frozen-lockfile
-bun run check
-bun run test
-bun run package
-bun run package:check
+pnpm install --frozen-lockfile
+pnpm run check
+pnpm run test
+pnpm run package
+pnpm run package:check
 ```
 
 For version `0.1.0`, the output is `artifacts/relayjs-0.1.0.tgz` plus
@@ -38,12 +37,12 @@ repository's Releases page, or use GitHub CLI:
 gh release download v0.1.0 --repo null-jj/relayjs \
   --pattern 'relayjs-0.1.0.tgz' --pattern 'relayjs-0.1.0.tgz.sha256'
 sha256sum --check relayjs-0.1.0.tgz.sha256
-bun add --global ./relayjs-0.1.0.tgz
+pnpm add --global ./relayjs-0.1.0.tgz
 relay --help
 ```
 
 On macOS, use `shasum -a 256 -c relayjs-0.1.0.tgz.sha256` for verification.
-Node.js must be on `PATH`. To uninstall, run `bun remove --global relayjs`.
+Node.js must be on `PATH`. To uninstall, run `pnpm remove --global relayjs`.
 Global installation and removal are user actions; the local verification script
 uses a temporary project instead.
 
@@ -51,20 +50,20 @@ uses a temporary project instead.
 
 | Setup | Branch | Command | Default registry | Distribution |
 | --- | --- | --- | --- | --- |
-| Development | `main` | `bun run dev <command>` | `.relayjs/development` | CI tarball artifacts |
+| Development | `main` | `pnpm run dev <command>` | `.relayjs/development` | CI tarball artifacts |
 | Production | `production` | installed `relay <command>` | `~/.pear-artifact` | Tagged GitHub Releases |
 
 Development commands build the current TypeScript before running. For example:
 
 ```sh
-bun install --frozen-lockfile
-bun run dev init
-bun run dev publish ./build.zip --name app --version 1
-bun run dev seed app@1
+pnpm install --frozen-lockfile
+pnpm run dev init
+pnpm run dev publish ./build.zip --name app --version 1
+pnpm run dev seed app@1
 ```
 
 Development state is ignored by Git. Production uses the packaged CLI; a source
-checkout can run `bun run build` followed by `bun run start <command>` to execute
+checkout can run `pnpm run build` followed by `pnpm run start <command>` to execute
 the compiled production entry point. The `RELAY_STORE` environment variable selects a default registry; `--store PATH`
 takes precedence. The development script sets `RELAY_STORE` explicitly.
 Never point development commands at a production store when trying changes.
@@ -85,8 +84,8 @@ rules, if configured, apply to that job.
 
 ## Cut a release
 
-1. Update `version` in `package.json` (for example `0.1.1` or `0.2.0-rc.1`), then
-   run `bun install --lockfile-only` and the local checks above.
+1. Update `version` in `packages/cli/package.json` (for example `0.1.1` or `0.2.0-rc.1`), then
+   run `pnpm install --lockfile-only` and the local checks above.
 2. Commit the version change on `main`, then promote the reviewed commit to
    `production` and push that branch.
 3. From `production`, create and push a matching tag:
@@ -113,5 +112,4 @@ partway through, inspect the existing release or draft and its assets before
 retrying. Correct an incomplete draft explicitly; use a new version for changes
 to an already published release.
 
-Windows installation is not covered by this initial release matrix. The CLI
-continues to use Node because full Bun peer networking is still unsupported.
+Windows installation is not covered by this initial release matrix. The CLI runs on Node.js.

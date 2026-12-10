@@ -1,0 +1,20 @@
+{
+  "name": "@relayjs/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "RelayJS Native SDK desktop app scaffold",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "native check --strict",
+    "build": "native build",
+    "dev": "native dev",
+    "setup": "node node_modules/@native-sdk/cli/packages/core/scripts/install_scriptc.mjs"
+  },
+  "devDependencies": {
+    "@native-sdk/cli": "0.11.1",
+    "@native-sdk/core": "0.11.1"
+  }
+}

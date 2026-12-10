@@ -1,23 +1,11 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
     "rootDir": ".",
     "outDir": "dist",
-    "strict": true,
-    "noEmitOnError": true,
-    "verbatimModuleSyntax": true,
-    "forceConsistentCasingInFileNames": true,
-    "types": [
-      "node"
-    ],
-    "sourceMap": true,
-    "inlineSources": true
+    "tsBuildInfoFile": "tsconfig.tsbuildinfo"
   },
   "include": [
-    "src/**/*.ts",
-    "bin/**/*.ts",
     "scripts/**/*.ts"
   ]
 }

@@ -26,12 +26,12 @@ The CLI wires concrete adapters into use cases. Domain code imports no framework
 
 | Boundary | Responsibility |
 | --- | --- |
-| `src/domain/artifact.ts` | Safe exact references and manifest validation |
-| `src/application/ports.ts` | Typed registry, file, stream, and cancellation contracts |
-| `src/application/artifacts.ts` | Immutable publish, resolve, fetch, mirror, list |
-| `src/infrastructure/files.ts` | Snapshot a regular file; stream hashing; verified export without overwrite |
-| `src/infrastructure/registry.ts` | Persistence, signing-key ownership, device identity, trust, replication |
-| `src/cli.ts` | Parse input, compose adapters, emit JSON, enforce deadlines, close resources |
+| `packages/core/src/domain/artifact.ts` | Safe exact references and manifest validation |
+| `packages/core/src/application/ports.ts` | Typed registry, file, stream, and cancellation contracts |
+| `packages/core/src/application/artifacts.ts` | Immutable publish, resolve, fetch, mirror, list |
+| `packages/core/src/infrastructure/files.ts` | Snapshot a regular file; stream hashing; verified export without overwrite |
+| `packages/core/src/infrastructure/registry.ts` | Persistence, signing-key ownership, device identity, trust, replication |
+| `packages/cli/src/cli.ts` | Parse input, compose adapters, emit JSON, enforce deadlines, close resources |
 
 ## Data model
 
@@ -70,7 +70,7 @@ Trust grants access to the entire registry, including history, rather than indiv
 
 ## Verification
 
-Acceptance requires real storage/replication tests alongside use-case tests: exact binary bytes, immutable versions, unauthorized connection denial, replica availability after publisher shutdown, cache persistence, corrupt-output rejection, timeout handling, and preserved destinations. See `bun run test` for the executable checks and the CLI guide for operational limitations.
+Acceptance requires real storage/replication tests alongside use-case tests: exact binary bytes, immutable versions, unauthorized connection denial, replica availability after publisher shutdown, cache persistence, corrupt-output rejection, timeout handling, and preserved destinations. See `pnpm run test` for the executable checks and the CLI guide for operational limitations.
 
 ## References
 
@@ -80,8 +80,12 @@ Acceptance requires real storage/replication tests alongside use-case tests: exa
 
 ## TypeScript build
 
-`tsconfig.json` enables strict checking and NodeNext module resolution. Application and CLI sources live in `src/**/*.ts` and `bin/relay.ts`; `tsc` emits runnable JavaScript to ignored `dist/`. The npm executable points to `dist/bin/relay.js`, and the prepare lifecycle builds it for checkout/Git installs. Regression tests remain JavaScript and exercise the compiled production modules. `src/pear.d.ts` describes only the installed Pear APIs used here because those dependencies do not ship declarations. Network/file data enters as `unknown` and is validated before use.
+`tsconfig.base.json` enables strict checking and NodeNext module resolution. The core lives in `packages/core/src`, and the CLI lives in `packages/cli/src` and `packages/cli/bin`. Each package emits JavaScript and declarations into its own ignored `dist` directory. The CLI imports the public `@relayjs/core` API. Root scripts build packages in dependency order and compile release tooling separately. Regression tests remain JavaScript and exercise compiled modules. `packages/core/src/pear.d.ts` describes the installed Pear APIs and ships with core declarations. Network and file data enters as `unknown` and is validated before use.
 
-## Bun tooling
+## pnpm tooling
 
-Use Bun as the package manager and script runner with `bun.lock` as the single dependency lockfile. `bun run relay` explicitly launches Node.js, as does the executable shebang. The native locking dependency `fs-native-extensions` aborts inside Bun's unsupported `uv_get_osfhandle` on Bun 1.3.14 and 1.4.2 (Linux). Disabling locking would weaken the single-process storage guarantees, so runtime migration remains blocked; neither dependency locking nor file locking is bypassed. The tests continue to execute under Node.js via `bun run test`.
+Use pnpm 11.22.0 for dependency installation and project commands, with
+`pnpm-lock.yaml` as the single dependency lockfile. Node.js 22.13+ runs the CLI,
+regression tests, and compiled packaging scripts. CI installs with
+`pnpm install --frozen-lockfile` and verifies the same packaged CLI on Linux and
+macOS. Native storage uses the upstream Node addons with OS file locking enabled.
