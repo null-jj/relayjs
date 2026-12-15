@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "backend",
+    "outDir": "backend-dist",
+    "composite": false,
+    "skipLibCheck": true
+  },
+  "include": ["backend/**/*.ts"]
+}

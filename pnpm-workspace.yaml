@@ -3,5 +3,5 @@ packages:
   - apps/*
 
 allowBuilds:
-  '@native-sdk/cli': false
-  '@native-sdk/core': false
+  "@native-sdk/cli": false
+  "@native-sdk/core": false

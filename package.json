@@ -20,13 +20,21 @@
     "desktop:check": "pnpm --filter @relayjs/desktop check",
     "desktop:build": "pnpm --filter @relayjs/desktop build",
     "desktop:dev": "pnpm --filter @relayjs/desktop dev",
-    "desktop:setup": "pnpm --filter @relayjs/desktop setup"
+    "desktop:setup": "pnpm --filter @relayjs/desktop setup",
+    "desktop:package": "pnpm --filter @relayjs/desktop package",
+    "desktop:test": "pnpm run build && pnpm --filter @relayjs/desktop exec tsc -p tsconfig.backend.json && pnpm --filter @relayjs/desktop test",
+    "desktop:package:check": "pnpm --filter @relayjs/desktop package:check",
+    "lint": "biome check . --error-on-warnings --diagnostic-level=warn",
+    "lint:fix": "biome check --write . --error-on-warnings --diagnostic-level=warn",
+    "format": "biome format --write .",
+    "format:check": "biome format ."
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@hyperswarm/testnet": "^3.1.4",
+    "@relayjs/core": "workspace:*",
     "@types/node": "^22.20.1",
-    "typescript": "^7.0.2",
-    "@relayjs/core": "workspace:*"
+    "typescript": "^7.0.2"
   },
   "packageManager": "pnpm@11.22.0",
   "repository": {

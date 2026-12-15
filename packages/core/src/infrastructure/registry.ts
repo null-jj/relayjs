@@ -1,11 +1,11 @@
-import type { RegistryPort } from '../application/ports.js'
-import type { ArtifactManifest } from '../domain/artifact.js'
 import type { KeyPair } from 'hypercore-crypto'
 import type { Bootstrap } from 'hyperswarm'
 import type { Readable as StreamxReadable, Writable as StreamxWritable } from 'streamx'
+import type { RegistryPort } from '../application/ports.js'
+import type { ArtifactManifest } from '../domain/artifact.js'
 
 interface RegistryConfig {
-  version: 1
+  version: typeof REGISTRY_SCHEMA_VERSION
   registryKey: string
   identity: { publicKey: string; secretKey: string }
   trustedPeers: string[]
@@ -17,82 +17,114 @@ interface RegistryOptions {
   drive: Hyperdrive
   identity: KeyPair
   trustedPeers: string[]
+  lock: StoreLock
 }
 
-import { mkdir, open, readFile, chmod, rename } from 'node:fs/promises'
-import { resolve, join } from 'node:path'
-import { pipeline } from 'node:stream/promises'
+import { lstat, open, readFile, rename, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import Corestore from 'corestore'
+import crypto from 'hypercore-crypto'
 import Hyperdrive from 'hyperdrive'
 import Hyperswarm from 'hyperswarm'
-import crypto from 'hypercore-crypto'
+import type { StoreLock } from './state.js'
+import {
+  acquireStoreLock,
+  CONFIG_FILE,
+  isMissing,
+  REGISTRY_SCHEMA_VERSION,
+  STORE_DIRECTORY,
+} from './state.js'
 
-const CONFIG_FILE = 'registry.json'
-const STORE_DIRECTORY = 'store'
 const MAX_MANIFEST_BYTES = 1024 * 1024
 
-export async function initRegistry(directory: string) {
-  const state = await prepareStateDirectory(directory)
-  const configPath = join(state, CONFIG_FILE)
-  await assertConfigAbsent(configPath)
-
-  const identity = makeIdentity()
-  let registry
-  try {
-    registry = await createRegistry(state, identity)
-    await writeNewConfig(configPath, configFor(registry))
-    return registry
-  } catch (error) {
-    await registry?.close().catch(() => {})
-    throw error
-  }
+export interface ConnectionDiagnostics {
+  status: 'offline' | 'discovering' | 'waiting' | 'connected'
+  discoveryComplete: boolean
+  connectedPeers: string[]
 }
 
-export async function joinRegistry(directory: string, registryKey: string) {
-  const state = await prepareStateDirectory(directory)
-  const key = hexKey(registryKey, 'registry key')
-  const configPath = join(state, CONFIG_FILE)
-  const existing = await readConfigIfPresent(configPath)
-
-  if (existing && existing.registryKey !== key.toString('hex')) {
-    throw new Error('State directory belongs to a different registry')
-  }
-
-  const identity = existing ? identityFromConfig(existing) : makeIdentity()
-  let registry
-  try {
-    registry = await createRegistry(state, identity, key, existing?.trustedPeers)
-    if (!existing) await writeNewConfig(configPath, configFor(registry))
-    return registry
-  } catch (error) {
-    await registry?.close().catch(() => {})
-    throw error
-  }
+export function initRegistry(directory: string) {
+  return loadRegistry(directory, 'init')
 }
 
-export async function openRegistry(directory: string) {
-  const state = await prepareStateDirectory(directory)
-  const config = await readConfigIfPresent(join(state, CONFIG_FILE))
-  if (!config) {
-    throw new Error(
-      `No registry initialized at ${state}.\n` +
-      'Run "pnpm run relay init" to create one, or "pnpm run relay join REGISTRY_KEY" to join an existing registry.\n' +
-      'If you use --store, pass the same directory to setup and subsequent commands.'
+export function joinRegistry(directory: string, registryKey: string) {
+  return loadRegistry(directory, 'join', registryKey)
+}
+
+export function openRegistry(directory: string) {
+  return loadRegistry(directory, 'open')
+}
+
+async function loadRegistry(
+  directory: string,
+  mode: 'init' | 'join' | 'open',
+  registryKey?: string,
+) {
+  if (mode === 'open' && !(await readConfigIfPresent(join(resolve(directory), CONFIG_FILE))))
+    throw missingRegistry(resolve(directory))
+  const key = mode === 'join' ? hexKey(registryKey, 'registry key') : undefined
+  const lock = await acquireStoreLock(directory, { create: true })
+  let registry: Registry | undefined
+  try {
+    const configPath = join(lock.state, CONFIG_FILE)
+    const config = await readConfigIfPresent(configPath)
+    if (mode === 'init' && config) {
+      throw new Error('Registry is already initialized in this state directory')
+    }
+    if (mode === 'open' && !config) {
+      throw missingRegistry(lock.state)
+    }
+    if (key && config && config.registryKey !== key.toString('hex')) {
+      throw new Error('State directory belongs to a different registry')
+    }
+
+    registry = await createRegistry(
+      lock,
+      config ? identityFromConfig(config) : crypto.keyPair(),
+      config ? hexKey(config.registryKey, 'registry key') : key,
+      config?.trustedPeers,
     )
+    if (!config) await writeNewConfig(configPath, configFor(registry))
+    return registry
+  } catch (error) {
+    if (registry) await registry.close().catch(() => {})
+    else await lock.release()
+    throw error
   }
-  return createRegistry(state, identityFromConfig(config), hexKey(config.registryKey, 'registry key'), config.trustedPeers)
 }
 
-async function createRegistry(state: string, identity: KeyPair, key: Buffer | null = null, trustedPeers: string[] = []) {
-  const store = new Corestore(join(state, STORE_DIRECTORY))
-  const drive = new Hyperdrive(store, key || undefined)
+function missingRegistry(state: string): Error {
+  return new Error(
+    `No registry initialized at ${state}.\n` +
+      'Run "pnpm run relay init" to create one, or "pnpm run relay join REGISTRY_KEY" to join an existing registry.\n' +
+      'If you use --store, pass the same directory to setup and subsequent commands.',
+  )
+}
+
+async function createRegistry(
+  lock: StoreLock,
+  identity: KeyPair,
+  key?: Buffer,
+  trustedPeers: string[] = [],
+) {
+  const { state } = lock
+  const storage = join(state, STORE_DIRECTORY)
+  try {
+    if (!(await lstat(storage)).isDirectory()) throw new Error('Invalid registry storage directory')
+  } catch (error) {
+    if (!isMissing(error)) throw error
+  }
+  const store = new Corestore(storage)
+  let drive: Hyperdrive | undefined
 
   try {
+    drive = new Hyperdrive(store, key)
     await drive.ready()
-    return new Registry({ state, store, drive, identity, trustedPeers })
+    return new Registry({ state, store, drive, identity, trustedPeers, lock })
   } catch (error) {
-    await drive.close().catch(() => {})
+    await drive?.close().catch(() => {})
     await store.close().catch(() => {})
     throw error
   }
@@ -113,7 +145,11 @@ export class Registry implements RegistryPort {
   _initialDiscoveryDone: boolean
   _authenticatedPeer: boolean
   _closed: boolean
-  constructor({ state, store, drive, identity, trustedPeers }: RegistryOptions) {
+  readonly #lock: StoreLock
+  #closing: Promise<void> | undefined
+  #configWrite: Promise<void> = Promise.resolve()
+
+  constructor({ state, store, drive, identity, trustedPeers, lock }: RegistryOptions) {
     this.state = state
     this.store = store
     this.drive = drive
@@ -128,6 +164,7 @@ export class Registry implements RegistryPort {
     this._initialDiscoveryDone = false
     this._authenticatedPeer = false
     this._closed = false
+    this.#lock = lock
   }
 
   async readManifest(name: string, version: string): Promise<unknown> {
@@ -140,7 +177,8 @@ export class Registry implements RegistryPort {
     }
     const data = await this.drive.get(path, { wait })
     if (!data) return null
-    if (data.byteLength > MAX_MANIFEST_BYTES) throw new Error('Manifest exceeds the maximum allowed size')
+    if (data.byteLength > MAX_MANIFEST_BYTES)
+      throw new Error('Manifest exceeds the maximum allowed size')
     const manifest: unknown = JSON.parse(data.toString('utf8'))
     if (!manifest || Array.isArray(manifest) || typeof manifest !== 'object') {
       throw new Error('Invalid manifest')
@@ -155,7 +193,8 @@ export class Registry implements RegistryPort {
       throw new TypeError('Manifest must be an object')
     }
     const data = Buffer.from(JSON.stringify(manifest))
-    if (data.byteLength > MAX_MANIFEST_BYTES) throw new Error('Manifest exceeds the maximum allowed size')
+    if (data.byteLength > MAX_MANIFEST_BYTES)
+      throw new Error('Manifest exceeds the maximum allowed size')
     await this.drive.put(path, data)
   }
 
@@ -186,6 +225,7 @@ export class Registry implements RegistryPort {
   }
 
   async trust(peerHex: string) {
+    this._assertOpen()
     const peer = hexKey(peerHex, 'peer identity').toString('hex')
     this._trusted.add(peer)
     await this._saveTrust()
@@ -199,13 +239,17 @@ export class Registry implements RegistryPort {
       const key = Buffer.from(peer, 'hex')
       swarm.joinPeer(key)
       // An earlier rejected attempt can still own this peer's connection slot.
-      void swarm.flush().then(() => {
-        if (!this._closed && this._swarm === swarm && this._trusted.has(peer)) swarm.joinPeer(key)
-      }).catch(() => {})
+      void swarm
+        .flush()
+        .then(() => {
+          if (!this._closed && this._swarm === swarm && this._trusted.has(peer)) swarm.joinPeer(key)
+        })
+        .catch(() => {})
     }
   }
 
   async untrust(peerHex: string) {
+    this._assertOpen()
     const peer = hexKey(peerHex, 'peer identity').toString('hex')
     this._trusted.delete(peer)
     await this._saveTrust()
@@ -219,6 +263,24 @@ export class Registry implements RegistryPort {
     return [...this._trusted].sort()
   }
 
+  connectionDiagnostics(): ConnectionDiagnostics {
+    const peers = new Set<string>()
+    for (const connection of this._swarm?.connections ?? []) {
+      const peer = connection.remotePublicKey.toString('hex')
+      if (this._trusted.has(peer)) peers.add(peer)
+    }
+    let status: ConnectionDiagnostics['status'] = 'offline'
+    if (this._swarm) {
+      if (peers.size) status = 'connected'
+      else status = this._initialDiscoveryDone ? 'waiting' : 'discovering'
+    }
+    return {
+      status,
+      discoveryComplete: Boolean(this._swarm && this._initialDiscoveryDone),
+      connectedPeers: [...peers].sort(),
+    }
+  }
+
   async connect({ bootstrap }: { bootstrap?: Bootstrap } = {}) {
     this._assertOpen()
     if (this._swarm) return this._swarm
@@ -226,7 +288,7 @@ export class Registry implements RegistryPort {
     const swarm = new Hyperswarm({
       keyPair: this._identity,
       bootstrap,
-      firewall: (remotePublicKey) => !this._trusted.has(remotePublicKey.toString('hex'))
+      firewall: (remotePublicKey) => !this._trusted.has(remotePublicKey.toString('hex')),
     })
     swarm.on('connection', (connection) => {
       // Hyperswarm's firewall protects server connections. Repeat the allowlist
@@ -262,7 +324,7 @@ export class Registry implements RegistryPort {
       () => {
         // Keep the update pending for an authenticated peer if DHT discovery
         // fails. The caller's timeout and close() own cancellation.
-      }
+      },
     )
     return swarm
   }
@@ -277,8 +339,12 @@ export class Registry implements RegistryPort {
     return this.drive.version
   }
 
-  async close() {
-    if (this._closed) return
+  close() {
+    this.#closing ??= this.#close()
+    return this.#closing
+  }
+
+  async #close() {
     this._closed = true
     const swarm = this._swarm
     this._swarm = null
@@ -286,13 +352,27 @@ export class Registry implements RegistryPort {
     this._doneFindingPeer = null
     if (swarm) await swarm.destroy().catch(() => {})
     await this.drive.close().catch(() => {})
-    await this.store.close().catch(() => {})
+    await this.#configWrite.catch(() => {})
+    try {
+      await this.store.close()
+    } catch (cause) {
+      throw new Error(
+        'Registry storage could not close safely. Restart RelayJS before using the store.',
+        { cause },
+      )
+    }
+    await this.#lock.release()
   }
 
-  async _saveTrust() {
-    const config = await readConfig(this._configPath)
-    config.trustedPeers = this.trustedPeers()
-    await writeConfig(this._configPath, config)
+  _saveTrust() {
+    this.#configWrite = this.#configWrite
+      .catch(() => {})
+      .then(async () => {
+        const config = await readConfig(this._configPath)
+        config.trustedPeers = this.trustedPeers()
+        await writeConfig(this._configPath, config)
+      })
+    return this.#configWrite
   }
 
   _assertWritable() {
@@ -305,33 +385,27 @@ export class Registry implements RegistryPort {
   }
 
   _releaseFindingPeer() {
-    if (!this._initialDiscoveryDone || !this._authenticatedPeer || this.drive.core.peers.length === 0) return
+    if (
+      !this._initialDiscoveryDone ||
+      !this._authenticatedPeer ||
+      this.drive.core.peers.length === 0
+    )
+      return
     this._doneFindingPeer?.()
     this._doneFindingPeer = null
   }
 }
 
-async function prepareStateDirectory(directory: string) {
-  const state = resolve(directory)
-  await mkdir(state, { recursive: true, mode: 0o700 })
-  await chmod(state, 0o700)
-  return state
-}
-
 function configFor(registry: Registry): RegistryConfig {
   return {
-    version: 1,
+    version: REGISTRY_SCHEMA_VERSION,
     registryKey: registry.key,
     identity: {
       publicKey: registry._identity.publicKey.toString('hex'),
-      secretKey: registry._identity.secretKey.toString('hex')
+      secretKey: registry._identity.secretKey.toString('hex'),
     },
-    trustedPeers: []
+    trustedPeers: [],
   }
-}
-
-function makeIdentity() {
-  return crypto.keyPair()
 }
 
 function identityFromConfig(config: RegistryConfig) {
@@ -341,21 +415,16 @@ function identityFromConfig(config: RegistryConfig) {
   return { publicKey, secretKey }
 }
 
-async function assertConfigAbsent(path: string) {
-  const config = await readConfigIfPresent(path)
-  if (config) throw new Error('Registry is already initialized in this state directory')
-}
-
 async function readConfigIfPresent(path: string) {
   try {
     return await readConfig(path)
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+    if (isMissing(error)) return null
     throw error
   }
 }
 
-async function readConfig(path: string): Promise<RegistryConfig> {
+export async function readConfig(path: string): Promise<RegistryConfig> {
   const data = await readFile(path, 'utf8')
   let input: unknown
   try {
@@ -365,7 +434,15 @@ async function readConfig(path: string): Promise<RegistryConfig> {
   }
   if (!input || typeof input !== 'object') throw new Error('Invalid registry config')
   const config = input as Record<string, unknown>
-  if (config.version !== 1 || !Array.isArray(config.trustedPeers) || !config.identity || typeof config.identity !== 'object') {
+  if (typeof config.version === 'number' && config.version > REGISTRY_SCHEMA_VERSION) {
+    throw new Error(`Unsupported registry schema version ${config.version}; update RelayJS`)
+  }
+  if (
+    config.version !== REGISTRY_SCHEMA_VERSION ||
+    !Array.isArray(config.trustedPeers) ||
+    !config.identity ||
+    typeof config.identity !== 'object'
+  ) {
     throw new Error('Invalid registry config')
   }
   const identity = config.identity as Record<string, unknown>
@@ -374,8 +451,15 @@ async function readConfig(path: string): Promise<RegistryConfig> {
   if (typeof identity.secretKey !== 'string' || !/^[a-fA-F0-9]{128}$/.test(identity.secretKey)) {
     throw new Error('Invalid identity secret key in registry config')
   }
-  const trustedPeers = config.trustedPeers.map(peer => hexKey(peer, 'trusted peer identity').toString('hex'))
-  return { version: 1, registryKey, identity: { publicKey, secretKey: identity.secretKey }, trustedPeers }
+  const trustedPeers = config.trustedPeers.map((peer) =>
+    hexKey(peer, 'trusted peer identity').toString('hex'),
+  )
+  return {
+    version: REGISTRY_SCHEMA_VERSION,
+    registryKey,
+    identity: { publicKey, secretKey: identity.secretKey },
+    trustedPeers,
+  }
 }
 
 async function writeNewConfig(path: string, config: RegistryConfig) {
@@ -392,13 +476,17 @@ async function writeConfig(path: string, config: RegistryConfig) {
   const temporary = `${path}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
   const handle = await open(temporary, 'wx', 0o600)
   try {
-    await handle.writeFile(JSON.stringify(config, null, 2) + '\n', 'utf8')
-    await handle.chmod(0o600)
-    await handle.sync()
+    try {
+      await handle.writeFile(JSON.stringify(config, null, 2) + '\n', 'utf8')
+      await handle.chmod(0o600)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await rename(temporary, path)
   } finally {
-    await handle.close()
+    await rm(temporary, { force: true })
   }
-  await rename(temporary, path)
 }
 
 function manifestPath(name: string, version: string) {
@@ -410,19 +498,29 @@ function blobPath(id: string) {
 }
 
 function pathPart(value: unknown, label: string) {
-  if (typeof value !== 'string' || value.length === 0 || value.includes('/') || value.includes('\\') || value.includes('\0') || value === '.' || value === '..') {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.includes('/') ||
+    value.includes('\\') ||
+    value.includes('\0') ||
+    value === '.' ||
+    value === '..'
+  ) {
     throw new TypeError(`Invalid ${label}`)
   }
   return value
 }
 
 function hexDigest(value: unknown) {
-  if (typeof value !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value)) throw new TypeError('Invalid blob id')
+  if (typeof value !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value))
+    throw new TypeError('Invalid blob id')
   return value.toLowerCase()
 }
 
 function hexKey(value: unknown, label: string) {
-  if (typeof value !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value)) throw new TypeError(`Invalid ${label}`)
+  if (typeof value !== 'string' || !/^[a-fA-F0-9]{64}$/.test(value))
+    throw new TypeError(`Invalid ${label}`)
   return Buffer.from(value, 'hex')
 }
 
@@ -433,7 +531,7 @@ function asNodeWritable(stream: StreamxWritable) {
     if (!output.destroyed) output.destroy(error)
   }
   output = new Writable({
-    write(chunk, encoding, callback) {
+    write(chunk, _encoding, callback) {
       if (stream.write(chunk)) return callback()
       stream.once('drain', callback)
     },
@@ -449,11 +547,12 @@ function asNodeWritable(stream: StreamxWritable) {
     destroy(error, callback) {
       stream.destroy(error ?? undefined)
       callback(error)
-    }
+    },
   })
   stream.on('error', fail)
   stream.on('close', () => {
-    if (!finished && !output.destroyed) fail(new Error('Hyperdrive blob stream closed before finishing'))
+    if (!finished && !output.destroyed)
+      fail(new Error('Hyperdrive blob stream closed before finishing'))
   })
   return output
 }
@@ -467,7 +566,7 @@ function asNodeReadable(stream: StreamxReadable) {
     destroy(error, callback) {
       stream.destroy(error ?? undefined)
       callback(error)
-    }
+    },
   })
   stream.on('data', (chunk) => {
     if (!output.push(chunk)) stream.pause()
@@ -478,7 +577,8 @@ function asNodeReadable(stream: StreamxReadable) {
   })
   stream.on('error', (error) => output.destroy(error))
   stream.on('close', () => {
-    if (!ended && !output.destroyed) output.destroy(new Error('Hyperdrive blob stream closed before ending'))
+    if (!ended && !output.destroyed)
+      output.destroy(new Error('Hyperdrive blob stream closed before ending'))
   })
   return output
 }

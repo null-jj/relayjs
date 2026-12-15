@@ -22,11 +22,18 @@ export interface Snapshot extends Integrity {
   cleanup(): Promise<void>
 }
 
-export interface TransferOptions { signal?: AbortSignal }
+export interface TransferOptions {
+  signal?: AbortSignal
+}
 
 export interface FileAccess {
   prepare(source: string): Promise<Snapshot>
-  exportVerified(readable: Readable, destination: string, manifest: Integrity, options?: TransferOptions): Promise<void>
+  exportVerified(
+    readable: Readable,
+    destination: string,
+    manifest: Integrity,
+    options?: TransferOptions,
+  ): Promise<void>
   verify(readable: Readable, manifest: Integrity, options?: TransferOptions): Promise<void>
 }
 

@@ -27,9 +27,9 @@ interface CliDependencies {
   mirrorArtifact?: typeof mirrorArtifact
 }
 
-import { parseArgs } from 'node:util'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 import {
   createFileAccess,
@@ -70,39 +70,48 @@ function usage(message: string): never {
 }
 
 function parseOptions(args: string[]) {
-  let parsed
-  try {
-    parsed = parseArgs({
-      args,
-      allowPositionals: true,
-      strict: true,
-      options: {
-        store: { type: 'string' },
-        timeout: { type: 'string' },
-        bootstrap: { type: 'string', multiple: true },
-        output: { type: 'string' },
-        name: { type: 'string' },
-        version: { type: 'string' },
-        help: { type: 'boolean', short: 'h' },
-      },
-    })
-  } catch (error) {
-    usage(error instanceof Error ? error.message : String(error))
-  }
+  const parsed = (() => {
+    try {
+      return parseArgs({
+        args,
+        allowPositionals: true,
+        strict: true,
+        options: {
+          store: { type: 'string' },
+          timeout: { type: 'string' },
+          bootstrap: { type: 'string', multiple: true },
+          output: { type: 'string' },
+          name: { type: 'string' },
+          version: { type: 'string' },
+          help: { type: 'boolean', short: 'h' },
+        },
+      })
+    } catch (error) {
+      usage(error instanceof Error ? error.message : String(error))
+    }
+  })()
 
   const timeout = parsed.values.timeout === undefined ? 15_000 : Number(parsed.values.timeout)
-  if (!Number.isFinite(timeout) || timeout <= 0 || !Number.isInteger(timeout) || timeout > 2_147_483_647) {
+  if (
+    !Number.isFinite(timeout) ||
+    timeout <= 0 ||
+    !Number.isInteger(timeout) ||
+    timeout > 2_147_483_647
+  ) {
     usage('--timeout must be a positive integer no greater than 2147483647 milliseconds')
   }
 
-  const bootstrap = (parsed.values.bootstrap ?? []).flatMap((value) => value.split(','))
+  const bootstrap = (parsed.values.bootstrap ?? [])
+    .flatMap((value) => value.split(','))
     .map((value) => value.trim())
     .filter(Boolean)
 
   return {
     positionals: parsed.positionals,
     help: parsed.values.help === true,
-    store: resolve(parsed.values.store ?? (process.env.RELAY_STORE || `${homedir()}/.pear-artifact`)),
+    store: resolve(
+      parsed.values.store ?? (process.env.RELAY_STORE || `${homedir()}/.pear-artifact`),
+    ),
     timeout,
     bootstrap,
     output: parsed.values.output,
@@ -113,11 +122,13 @@ function parseOptions(args: string[]) {
 }
 
 function requireArity(positionals: string[], count: number, command: string) {
-  if (positionals.length !== count) usage(`${command} expects ${count} argument${count === 1 ? '' : 's'}`)
+  if (positionals.length !== count)
+    usage(`${command} expects ${count} argument${count === 1 ? '' : 's'}`)
 }
 
 function requireAtMostArity(positionals: string[], count: number, command: string) {
-  if (positionals.length > count) usage(`${command} expects at most ${count} argument${count === 1 ? '' : 's'}`)
+  if (positionals.length > count)
+    usage(`${command} expects at most ${count} argument${count === 1 ? '' : 's'}`)
 }
 
 function requireOption(value: string | undefined, option: string): string {
@@ -146,7 +157,13 @@ function throwIfAborted(signal: AbortSignal) {
   if (signal.aborted) throw signal.reason
 }
 
-async function boundedWorkflow<T>({ registry, signalSource, timeout, operation, work }: {
+async function boundedWorkflow<T>({
+  registry,
+  signalSource,
+  timeout,
+  operation,
+  work,
+}: {
   registry: CliRegistry
   signalSource: Signals
   timeout: number
@@ -158,7 +175,8 @@ async function boundedWorkflow<T>({ registry, signalSource, timeout, operation, 
   let cleanup = () => {}
   const stopped = new Promise<{ kind: 'interrupted'; error: Error }>((resolveStopped) => {
     const stop = (reason: Error | string) => {
-      const interruption = reason instanceof Error ? reason : new Error(`Operation cancelled by ${reason}`)
+      const interruption =
+        reason instanceof Error ? reason : new Error(`Operation cancelled by ${reason}`)
       resolveStopped({ kind: 'interrupted', error: interruption })
     }
     const onInterrupt = () => stop('SIGINT')
@@ -202,9 +220,15 @@ function waitForShutdown(signalSource: Signals) {
 
 function assertCommandOptions(command: string, options: ReturnType<typeof parseOptions>) {
   const commandOptions: Record<string, string[]> = {
-    init: ['store'], join: ['store'], identity: ['store'], trust: ['store'], untrust: ['store'],
-    publish: ['store', 'name', 'version'], fetch: ['store', 'timeout', 'bootstrap', 'output'],
-    list: ['store', 'timeout', 'bootstrap'], seed: ['store', 'timeout', 'bootstrap'],
+    init: ['store'],
+    join: ['store'],
+    identity: ['store'],
+    trust: ['store'],
+    untrust: ['store'],
+    publish: ['store', 'name', 'version'],
+    fetch: ['store', 'timeout', 'bootstrap', 'output'],
+    list: ['store', 'timeout', 'bootstrap'],
+    seed: ['store', 'timeout', 'bootstrap'],
   }
   const allowed = commandOptions[command]
   if (!allowed) return
@@ -269,7 +293,11 @@ export async function run(argv: string[], dependencies: CliDependencies = {}) {
         registry = await factories.openRegistry(options.store)
         const manifest = await factories.publishArtifact(
           { registry, files: factories.createFileAccess() },
-          { source: options.positionals[0], name: requireOption(options.name, '--name'), version: requireOption(options.version, '--version') },
+          {
+            source: options.positionals[0],
+            name: requireOption(options.name, '--name'),
+            version: requireOption(options.version, '--version'),
+          },
         )
         emit(output, manifest)
         break
@@ -280,12 +308,19 @@ export async function run(argv: string[], dependencies: CliDependencies = {}) {
         const activeRegistry = registry
         const files = factories.createFileAccess()
         const manifest = await boundedWorkflow({
-          registry, signalSource, timeout: options.timeout, operation: 'Fetch',
+          registry,
+          signalSource,
+          timeout: options.timeout,
+          operation: 'Fetch',
           work: (signal) => {
             connectInBackground(activeRegistry, options.bootstrap)
             return factories.fetchArtifact(
               { registry: activeRegistry, files },
-              { ...parseReference(options.positionals[0]), destination: requireOption(options.output, '--output'), signal },
+              {
+                ...parseReference(options.positionals[0]),
+                destination: requireOption(options.output, '--output'),
+                signal,
+              },
             )
           },
         })
@@ -296,15 +331,21 @@ export async function run(argv: string[], dependencies: CliDependencies = {}) {
         requireArity(options.positionals, 0, command)
         registry = await factories.openRegistry(options.store)
         const activeRegistry = registry
-        emit(output, await boundedWorkflow({
-          registry, signalSource, timeout: options.timeout, operation: 'List',
-          work: async (signal) => {
-            connectInBackground(activeRegistry, options.bootstrap)
-            await activeRegistry.sync()
-            throwIfAborted(signal)
-            return factories.listArtifacts({ registry: activeRegistry })
-          },
-        }))
+        emit(
+          output,
+          await boundedWorkflow({
+            registry,
+            signalSource,
+            timeout: options.timeout,
+            operation: 'List',
+            work: async (signal) => {
+              connectInBackground(activeRegistry, options.bootstrap)
+              await activeRegistry.sync()
+              throwIfAborted(signal)
+              return factories.listArtifacts({ registry: activeRegistry })
+            },
+          }),
+        )
         break
       }
       case 'seed': {
@@ -313,16 +354,22 @@ export async function run(argv: string[], dependencies: CliDependencies = {}) {
         const activeRegistry = registry
         const files = factories.createFileAccess()
         if (options.positionals[0]) {
-          emit(output, await boundedWorkflow({
-            registry, signalSource, timeout: options.timeout, operation: 'Seed',
-            work: (signal) => {
-              connectInBackground(activeRegistry, options.bootstrap)
-              return factories.mirrorArtifact(
-                { registry: activeRegistry, files },
-                { ...parseReference(options.positionals[0]), signal },
-              )
-            },
-          }))
+          emit(
+            output,
+            await boundedWorkflow({
+              registry,
+              signalSource,
+              timeout: options.timeout,
+              operation: 'Seed',
+              work: (signal) => {
+                connectInBackground(activeRegistry, options.bootstrap)
+                return factories.mirrorArtifact(
+                  { registry: activeRegistry, files },
+                  { ...parseReference(options.positionals[0]), signal },
+                )
+              },
+            }),
+          )
         } else {
           connectInBackground(activeRegistry, options.bootstrap)
           emit(output, { identity: registry.identity, status: 'seeding' })

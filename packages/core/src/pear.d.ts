@@ -2,7 +2,10 @@
 // These packages do not ship TypeScript declarations; keep additions aligned
 // with their runtime source and the real replication tests.
 declare module 'hypercore-crypto' {
-  export interface KeyPair { publicKey: Buffer; secretKey: Buffer }
+  export interface KeyPair {
+    publicKey: Buffer
+    secretKey: Buffer
+  }
   const crypto: {
     keyPair(): KeyPair
     randomBytes(size: number): Buffer
@@ -20,13 +23,34 @@ declare module 'corestore' {
   }
 }
 
+declare module 'fs-native-extensions' {
+  export function tryLock(fd: number): boolean
+}
+
 declare module 'hyperdrive' {
   import type { EventEmitter } from 'node:events'
   import type Corestore from 'corestore'
   import type { Readable, Writable } from 'streamx'
+
+  export interface BlobId {
+    blockOffset: number
+    blockLength: number
+    byteLength: number
+    blockMap?: boolean
+  }
+
+  export interface Hyperblobs {
+    core: {
+      has(start: number, end: number): Promise<boolean>
+      clear(start: number, end: number): Promise<unknown>
+    }
+    getByteLength(blob: BlobId): Promise<number>
+    getBlockMap(blob: BlobId): Promise<{ blocks: { index: number }[] } | null>
+  }
+
   interface Entry {
     key: string
-    value: { blob: { byteLength: number } | null }
+    value: { blob: BlobId | null }
   }
   export default class Hyperdrive {
     constructor(store: Corestore, key?: Buffer)
@@ -34,13 +58,20 @@ declare module 'hyperdrive' {
     readonly discoveryKey: Buffer
     readonly writable: boolean
     readonly version: number
-    readonly core: EventEmitter & { findingPeers(): () => void; length: number; readonly peers: readonly unknown[] }
+    readonly core: EventEmitter & {
+      findingPeers(): () => void
+      length: number
+      readonly peers: readonly unknown[]
+    }
     ready(): Promise<void>
     close(): Promise<void>
     update(options: { wait: boolean }): Promise<boolean>
     entry(path: string, options: { wait: boolean }): Promise<Entry | null>
     get(path: string, options: { wait: boolean }): Promise<Buffer | null>
     put(path: string, data: Buffer): Promise<void>
+    del(path: string): Promise<void>
+    has(path: string): Promise<boolean>
+    getBlobs(): Promise<Hyperblobs>
     list(path: string, options: { recursive: boolean; wait: boolean }): AsyncIterable<Entry>
     createWriteStream(path: string, options: { dedup: boolean }): Writable
     createReadStream(path: string, options: { wait: boolean }): Readable
@@ -50,7 +81,9 @@ declare module 'hyperdrive' {
 declare module 'hyperswarm' {
   import type { KeyPair } from 'hypercore-crypto'
   import type { Duplex } from 'streamx'
-  export interface PeerConnection extends Duplex { remotePublicKey: Buffer }
+  export interface PeerConnection extends Duplex {
+    remotePublicKey: Buffer
+  }
   export type Bootstrap = Array<string | { host: string; port: number }>
   export default class Hyperswarm {
     constructor(options: {

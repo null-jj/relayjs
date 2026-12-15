@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm, readdir } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { EventEmitter } from 'node:events'
 import { run } from '../dist/src/cli.js'
 
 const execFileAsync = promisify(execFile)
@@ -14,7 +14,10 @@ const cli = fileURLToPath(new URL('../dist/bin/relay.js', import.meta.url))
 
 async function invoke(args, env = {}) {
   try {
-    return await execFileAsync(process.execPath, [cli, ...args], { timeout: 5_000, env: { ...process.env, ...env } })
+    return await execFileAsync(process.execPath, [cli, ...args], {
+      timeout: 5_000,
+      env: { ...process.env, ...env },
+    })
   } catch (error) {
     return { stdout: error.stdout, stderr: error.stderr, code: error.code }
   }
@@ -53,7 +56,9 @@ test('initializes a registry and prints usable identifiers', async (t) => {
 function outputBuffer() {
   return {
     value: '',
-    write(chunk) { this.value += chunk },
+    write(chunk) {
+      this.value += chunk
+    },
   }
 }
 
@@ -64,7 +69,9 @@ test('fetch waits for an aborted file operation to settle before returning a tim
   let closed = false
   const registry = {
     connect() {},
-    async close() { closed = true },
+    async close() {
+      closed = true
+    },
   }
 
   await assert.rejects(
@@ -73,14 +80,19 @@ test('fetch waits for an aborted file operation to settle before returning a tim
       signalSource: signals,
       openRegistry: async () => registry,
       createFileAccess: () => ({}),
-      fetchArtifact: async (_ports, request) => new Promise((resolve) => {
-        request.signal.addEventListener('abort', () => {
-          setTimeout(() => {
-            settled = true
-            resolve()
-          }, 5)
-        }, { once: true })
-      }),
+      fetchArtifact: async (_ports, request) =>
+        new Promise((resolve) => {
+          request.signal.addEventListener(
+            'abort',
+            () => {
+              setTimeout(() => {
+                settled = true
+                resolve()
+              }, 5)
+            },
+            { once: true },
+          )
+        }),
     }),
     /Fetch timed out after 1ms/,
   )
@@ -95,15 +107,23 @@ test('list timeout covers synchronization and does not call list afterward', asy
   let listCalls = 0
   const registry = {
     connect() {},
-    sync: () => new Promise((resolve) => { resolveSync = resolve }),
-    async close() { resolveSync() },
+    sync: () =>
+      new Promise((resolve) => {
+        resolveSync = resolve
+      }),
+    async close() {
+      resolveSync()
+    },
   }
 
   await assert.rejects(
     run(['list', '--timeout', '1'], {
       signalSource: signals,
       openRegistry: async () => registry,
-      listArtifacts: async () => { listCalls += 1; return [] },
+      listArtifacts: async () => {
+        listCalls += 1
+        return []
+      },
     }),
     /List timed out after 1ms/,
   )
@@ -131,7 +151,10 @@ test('list timeout waits for list cleanup before returning without output', asyn
       stdout: output,
       signalSource: signals,
       openRegistry: async () => registry,
-      listArtifacts: async () => new Promise((resolve) => { settleList = () => resolve([]) }),
+      listArtifacts: async () =>
+        new Promise((resolve) => {
+          settleList = () => resolve([])
+        }),
     }),
     /List timed out after 20ms/,
   )
@@ -146,21 +169,28 @@ test('SIGINT aborts an active fetch and waits for cleanup', async () => {
   let closed = false
   const registry = {
     connect() {},
-    async close() { closed = true },
+    async close() {
+      closed = true
+    },
   }
   const pending = run(['fetch', 'thing@1', '--output', '/tmp/result'], {
     stdout: output,
     signalSource: signals,
     openRegistry: async () => registry,
     createFileAccess: () => ({}),
-    fetchArtifact: async (_ports, request) => new Promise((resolve) => {
-      request.signal.addEventListener('abort', () => {
-        setTimeout(() => {
-          settled = true
-          resolve()
-        }, 5)
-      }, { once: true })
-    }),
+    fetchArtifact: async (_ports, request) =>
+      new Promise((resolve) => {
+        request.signal.addEventListener(
+          'abort',
+          () => {
+            setTimeout(() => {
+              settled = true
+              resolve()
+            }, 5)
+          },
+          { once: true },
+        )
+      }),
   })
 
   await new Promise((resolve) => setImmediate(resolve))
@@ -179,8 +209,12 @@ test('seed mirrors an already cached artifact without synchronizing first', asyn
   const registry = {
     identity: 'a'.repeat(64),
     connect() {},
-    async sync() { syncCalls += 1 },
-    async close() { closed = true },
+    async sync() {
+      syncCalls += 1
+    },
+    async close() {
+      closed = true
+    },
   }
   const pending = run(['seed', 'thing@1'], {
     stdout: output,
@@ -198,8 +232,7 @@ test('seed mirrors an already cached artifact without synchronizing first', asyn
   assert.match(output.value, /"name":"thing"/)
 })
 
-
-test('seed without a registry explains setup and does not create registry data', async t => {
+test('seed without a registry explains setup and does not create registry data', async (t) => {
   const store = await mkdtemp(join(tmpdir(), 'relayjs-missing-registry-'))
   t.after(() => rm(store, { recursive: true, force: true }))
   const result = await invoke(['seed', 'app@1.0', '--store', store])
@@ -213,8 +246,7 @@ test('seed without a registry explains setup and does not create registry data',
   assert.deepEqual(await readdir(store), [])
 })
 
-
-test('development store environment is isolated and explicit store wins', async t => {
+test('development store environment is isolated and explicit store wins', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'relayjs-environments-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const development = join(directory, 'development')

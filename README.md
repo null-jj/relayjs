@@ -16,26 +16,29 @@ See the [CLI guide](docs/artifact-cli.md) for a two-device walkthrough and [arch
 
 One Git repository contains the pnpm workspace packages:
 
-| Path | Package | Responsibility |
-| --- | --- | --- |
-| `packages/core` | `@relayjs/core` | Artifact operations, trust, storage, and replication |
-| `packages/cli` | `relayjs` | The `relay` executable, using the public core API |
-| `apps/desktop` | `@relayjs/desktop` | Native SDK app scaffold for Windows, Linux, and macOS |
-| `scripts` | Root tooling | Builds, CLI packaging, and fresh-install verification |
-| `test` | Integration tests | Workflows across the core and CLI |
+| Path            | Package            | Responsibility                                        |
+| --------------- | ------------------ | ----------------------------------------------------- |
+| `packages/core` | `@relayjs/core`    | Artifact operations, trust, storage, and replication  |
+| `packages/cli`  | `relayjs`          | The `relay` executable, using the public core API     |
+| `apps/desktop`  | `@relayjs/desktop` | Native SDK desktop app for Windows, Linux, and macOS  |
+| `scripts`       | Root tooling       | Builds, CLI packaging, and fresh-install verification |
+| `test`          | Integration tests  | Workflows across the core and CLI                     |
 
 The CLI and core run on Node.js 22.13+. Desktop tooling requires Node.js 24+;
 use Node.js 24+ when working on the entire monorepo. Each Node package emits its
 own `dist` directory. Package tests live beside their source.
 
-The desktop app currently contains preview screens. It does not manage artifacts
-yet. Native SDK compiles its UI model separately; the Node registry will run in a
-worker process. See the [desktop guide](apps/desktop/README.md).
+The desktop app supports registry setup, trusted devices, publishing, verified
+downloads, offline copies, seeding, native file selection, transfer history/retry,
+storage settings, diagnostics, and encrypted full-store recovery. A persistent Node backend serves the native
+UI over an authenticated local pipe. Packaging includes Node and native addons;
+see the [desktop guide](apps/desktop/README.md) for build and installation details.
 
 ```sh
 pnpm run desktop:setup
 pnpm run desktop:check
 pnpm run desktop:build
+pnpm run desktop:package
 ```
 
 Launch the desktop development app manually with `pnpm run desktop:dev`.
@@ -73,12 +76,25 @@ To receive an existing registry instead, use `pnpm run dev join REGISTRY_KEY` an
 
 ## Verification
 
+Biome checks JavaScript, TypeScript, and JSON across the workspace. It follows
+Git ignore rules. Native SDK sources retain double-quoted imports for compiler compatibility.
+
 ```sh
+pnpm run lint
+pnpm run format:check
 pnpm run check
 pnpm run test
 ```
 
+`pnpm run format` formats files. `pnpm run lint:fix` applies safe fixes and formatting.
+Both CI workflows run `pnpm run lint` before typechecking. See the
+[desktop verification guide](docs/verification.md) for headless checks and the
+remaining manual checks on each operating system.
+
 This is a technical prototype with one publisher per registry and whole-registry device trust. Local state is not encrypted at rest.
+
+Implementation status and remaining release gates are tracked in the
+[roadmap](docs/roadmap.md).
 
 ## Packaging and releases
 

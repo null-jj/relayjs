@@ -3,18 +3,31 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "RelayJS Native SDK desktop app scaffold",
+  "description": "Native desktop application for the RelayJS artifact registry",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "check": "native check --strict",
-    "build": "native build",
-    "dev": "native dev",
-    "setup": "node node_modules/@native-sdk/cli/packages/core/scripts/install_scriptc.mjs"
+    "check": "node scripts/native.mjs check --strict && tsc -p tsconfig.backend.json --noEmit",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/launch.mjs",
+    "setup": "node scripts/setup.mjs",
+    "package": "node scripts/package.mjs",
+    "test": "node --test test/*.test.js",
+    "test:native": "node scripts/native.mjs test",
+    "stage": "node scripts/build.mjs --stage-only",
+    "package:check": "node scripts/verify-package.mjs"
   },
   "devDependencies": {
     "@native-sdk/cli": "0.11.1",
-    "@native-sdk/core": "0.11.1"
-  }
+    "@native-sdk/core": "0.11.1",
+    "yaml": "2.9.1"
+  },
+  "dependencies": {
+    "@relayjs/core": "workspace:*",
+    "fs-native-extensions": "^1.5.1"
+  },
+  "files": [
+    "backend-dist"
+  ]
 }

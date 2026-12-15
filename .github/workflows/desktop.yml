@@ -1,0 +1,125 @@
+name: Desktop apps
+
+on:
+  push:
+    branches: [main, production]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      trusted_release:
+        description: Build signed desktop release artifacts from production
+        type: boolean
+        default: false
+      asset_base_url:
+        description: HTTPS directory for this version's release archives
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    if: ${{ !inputs.trusted_release }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24.19.0"
+      - run: npm install --global pnpm@11.22.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.native
+          key: native-${{ runner.os }}-${{ runner.arch }}-sdk-0.11.1-scriptc-0.3.2-zig-0.16.0
+      - name: Install Linux native build libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config zenity
+      - run: pnpm run desktop:setup
+      - run: pnpm run lint
+      - run: pnpm run check
+      - run: pnpm run test
+      - run: pnpm run desktop:test
+      - run: pnpm run desktop:package
+      - run: pnpm run desktop:package:check
+      - name: Exercise compiled UI without a window
+        run: pnpm --filter @relayjs/desktop test:native
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: relayjs-desktop-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            artifacts/desktop/*.tar.gz
+            artifacts/desktop/*.zip
+            artifacts/desktop/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  trusted-desktop:
+    if: github.event_name == 'workflow_dispatch' && inputs.trusted_release && github.ref == 'refs/heads/production'
+    environment: desktop-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: [ubuntu-latest]
+          - runner: [self-hosted, macOS, relayjs-signing]
+          - runner: [self-hosted, Windows, relayjs-signing]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24.19.0"
+      - run: npm install --global pnpm@11.22.0
+      - run: pnpm install --frozen-lockfile
+      - name: Install Linux native build libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev pkg-config zenity
+      - run: pnpm run desktop:setup
+      - run: pnpm run lint
+      - run: pnpm run check
+      - run: pnpm run test
+      - run: pnpm run desktop:test
+      - name: Package and sign the desktop application
+        env:
+          RELAY_DESKTOP_MAC_IDENTITY: ${{ vars.RELAY_DESKTOP_MAC_IDENTITY }}
+          RELAY_DESKTOP_MAC_NOTARY_PROFILE: ${{ vars.RELAY_DESKTOP_MAC_NOTARY_PROFILE }}
+          RELAY_DESKTOP_MAC_KEYCHAIN: ${{ vars.RELAY_DESKTOP_MAC_KEYCHAIN }}
+          RELAY_DESKTOP_WINDOWS_CERT_THUMBPRINT: ${{ vars.RELAY_DESKTOP_WINDOWS_CERT_THUMBPRINT }}
+          RELAY_DESKTOP_WINDOWS_SIGNTOOL: ${{ vars.RELAY_DESKTOP_WINDOWS_SIGNTOOL }}
+          RELAY_DESKTOP_WINDOWS_TIMESTAMP_URL: ${{ vars.RELAY_DESKTOP_WINDOWS_TIMESTAMP_URL }}
+          RELAY_DESKTOP_UPDATE_PRIVATE_KEY: ${{ secrets.RELAY_DESKTOP_UPDATE_PRIVATE_KEY }}
+          RELAY_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.RELAY_DESKTOP_UPDATE_PUBLIC_KEY }}
+          RELAY_DESKTOP_UPDATE_ASSET_BASE_URL: ${{ inputs.asset_base_url }}
+          RELAY_DESKTOP_UPDATE_MANIFEST_BASE_URL: ${{ vars.RELAY_DESKTOP_UPDATE_MANIFEST_BASE_URL }}
+        run: pnpm --filter @relayjs/desktop run package --release
+      - name: Verify the signed release archive
+        env:
+          RELAY_DESKTOP_WINDOWS_SIGNTOOL: ${{ vars.RELAY_DESKTOP_WINDOWS_SIGNTOOL }}
+          RELAY_DESKTOP_UPDATE_PUBLIC_KEY: ${{ vars.RELAY_DESKTOP_UPDATE_PUBLIC_KEY }}
+        run: pnpm --filter @relayjs/desktop run package:check --release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: relayjs-desktop-release-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            artifacts/desktop/*.tar.gz
+            artifacts/desktop/*.zip
+            artifacts/desktop/*.sha256
+            artifacts/desktop/*.update.json
+          if-no-files-found: error
+          retention-days: 14

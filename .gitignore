@@ -32,3 +32,8 @@ artifacts/
 *.tsbuildinfo
 .native/
 .audit/
+
+# Desktop backend compiler output
+backend-dist/
+zig-out/
+.zig-cache/

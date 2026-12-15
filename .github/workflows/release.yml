@@ -3,7 +3,7 @@ name: Package and release
 on:
   push:
     branches: [main, production]
-    tags: ['v*']
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -38,9 +38,10 @@ jobs:
           }
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '22'
+          node-version: "22"
       - run: npm install --global pnpm@11.22.0
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
       - run: pnpm run check
       - run: pnpm run test
       - name: Build release package
@@ -62,7 +63,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        node: ['22', '24']
+        node: ["22", "24"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:

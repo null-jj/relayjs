@@ -5,9 +5,8 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import createTestnet from '@hyperswarm/testnet'
-import { Writable as StreamxWritable } from 'streamx'
-
 import { initRegistry, joinRegistry, openRegistry } from '@relayjs/core'
+import { Writable as StreamxWritable } from 'streamx'
 
 async function stateDirectory(t, prefix = 'pear-registry-') {
   const directory = await mkdtemp(join(tmpdir(), prefix))
@@ -37,7 +36,7 @@ function within(promise, milliseconds = 5_000) {
     promise,
     new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error(`Timed out after ${milliseconds}ms`)), milliseconds)
-    })
+    }),
   ]).finally(() => clearTimeout(timer))
 }
 
@@ -45,7 +44,7 @@ async function eventually(predicate, milliseconds = 5_000) {
   const started = Date.now()
   while (Date.now() - started < milliseconds) {
     if (predicate()) return
-    await new Promise(resolve => setTimeout(resolve, 20))
+    await new Promise((resolve) => setTimeout(resolve, 20))
   }
   throw new Error(`Condition was not met after ${milliseconds}ms`)
 }
@@ -79,11 +78,13 @@ test('trust retries a settled connection unless trust is revoked or the registry
     const peer = 'a'.repeat(64)
     const attempts = []
     let settle
-    const pending = new Promise(resolve => { settle = resolve })
+    const pending = new Promise((resolve) => {
+      settle = resolve
+    })
     registry._swarm = {
       peers: new Map(),
       connections: new Set(),
-      joinPeer: key => attempts.push(key.toString('hex')),
+      joinPeer: (key) => attempts.push(key.toString('hex')),
       leavePeer() {},
       flush: () => pending,
       async destroy() {},
@@ -93,7 +94,7 @@ test('trust retries a settled connection unless trust is revoked or the registry
     if (action === 'untrust') await registry.untrust(peer)
     if (action === 'close') await registry.close()
     settle()
-    await new Promise(resolve => setImmediate(resolve))
+    await new Promise((resolve) => setImmediate(resolve))
     assert.deepEqual(attempts, action === 'retry' ? [peer, peer] : [peer])
   }
 })
@@ -117,7 +118,11 @@ test('replicates blobs and manifests through exposed Corestore transports after 
   t.after(unlinkPublisher)
   await replica.drive.update({ wait: true })
   await replica.connect({ bootstrap: [] })
-  assert.deepEqual(await replica.readManifest('demo', '1.0.0'), { name: 'demo', version: '1.0.0', sha256: digest })
+  assert.deepEqual(await replica.readManifest('demo', '1.0.0'), {
+    name: 'demo',
+    version: '1.0.0',
+    sha256: digest,
+  })
   assert.equal(await streamText(replica.readBlob(digest)), blob)
 
   await publisher.close()
@@ -128,11 +133,15 @@ test('replicates blobs and manifests through exposed Corestore transports after 
   await downloader.drive.update({ wait: true })
   await downloader.connect({ bootstrap: [] })
 
-  assert.deepEqual(await downloader.listManifests(), [{ name: 'demo', version: '1.0.0', sha256: digest }])
+  assert.deepEqual(await downloader.listManifests(), [
+    { name: 'demo', version: '1.0.0', sha256: digest },
+  ])
   assert.equal(await streamText(downloader.readBlob(digest)), blob)
 })
 
-test('Hyperswarm requires mutual trust before it replicates and untrust disconnects a live peer', { timeout: 15_000 }, async (t) => {
+test('Hyperswarm requires mutual trust before it replicates and untrust disconnects a live peer', {
+  timeout: 15_000,
+}, async (t) => {
   const directory = await stateDirectory(t, 'pear-swarm-')
   const network = await createTestnet(3)
   t.after(() => network.destroy())
@@ -140,6 +149,11 @@ test('Hyperswarm requires mutual trust before it replicates and untrust disconne
   const reader = await joinRegistry(join(directory, 'reader'), publisher.key)
   t.after(() => publisher.close())
   t.after(() => reader.close())
+  assert.deepEqual(reader.connectionDiagnostics(), {
+    status: 'offline',
+    discoveryComplete: false,
+    connectedPeers: [],
+  })
 
   await publisher.writeManifest('private', '1', { name: 'private', version: '1' })
   // Publisher's inbound firewall permits this peer, but the reader does not
@@ -161,11 +175,17 @@ test('Hyperswarm requires mutual trust before it replicates and untrust disconne
   assert.deepEqual(await reader.readManifest('private', '1'), { name: 'private', version: '1' })
   assert.ok(publisher._swarm.connections.size > 0)
   assert.ok(reader._swarm.connections.size > 0)
+  assert.deepEqual(reader.connectionDiagnostics(), {
+    status: 'connected',
+    discoveryComplete: true,
+    connectedPeers: [publisher.identity],
+  })
 
   await reader.untrust(publisher.identity)
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(reader._swarm.connections.size, 0)
   assert.equal(publisher._swarm.connections.size, 0)
+  assert.deepEqual(reader.connectionDiagnostics().connectedPeers, [])
   await reader.close()
   const reopened = await openRegistry(join(directory, 'reader'))
   t.after(() => reopened.close())
@@ -176,25 +196,28 @@ test('Node stream adapters reject Hyperdrive write errors and premature closes',
   const registry = await initRegistry(await stateDirectory(t, 'pear-stream-errors-'))
   t.after(() => registry.close())
   const original = registry.drive.createWriteStream.bind(registry.drive)
-  t.after(() => { registry.drive.createWriteStream = original })
+  t.after(() => {
+    registry.drive.createWriteStream = original
+  })
 
   const diskFull = new Error('ENOSPC')
-  registry.drive.createWriteStream = () => new StreamxWritable({
-    write(data, callback) { callback(diskFull) }
-  })
-  await assert.rejects(
-    registry.writeBlob('c'.repeat(64), Readable.from(['data'])),
-    /ENOSPC/
-  )
+  registry.drive.createWriteStream = () =>
+    new StreamxWritable({
+      write(_data, callback) {
+        callback(diskFull)
+      },
+    })
+  await assert.rejects(registry.writeBlob('c'.repeat(64), Readable.from(['data'])), /ENOSPC/)
 
-  registry.drive.createWriteStream = () => new StreamxWritable({
-    write(data, callback) {
-      this.destroy()
-      callback(null)
-    }
-  })
+  registry.drive.createWriteStream = () =>
+    new StreamxWritable({
+      write(_data, callback) {
+        this.destroy()
+        callback(null)
+      },
+    })
   await assert.rejects(
     registry.writeBlob('d'.repeat(64), Readable.from(['data'])),
-    /closed before finishing/
+    /closed before finishing/,
   )
 })

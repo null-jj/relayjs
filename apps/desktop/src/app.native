@@ -1,20 +1,192 @@
-<column gap="24" padding="32">
-  <row gap="16" cross="center">
-    <text grow="1">RelayJS</text>
-    <button variant="secondary" on-press="show_artifacts">Artifacts</button>
-    <button variant="secondary" on-press="show_devices">Trusted devices</button>
-  </row>
-  <column gap="12" grow="1">
-    <if test="{devices}">
-      <text>Trusted devices</text>
-      <text>No registry connected.</text>
-      <text>Device management will be available when the registry backend is connected.</text>
+<column gap="0" background="background">
+  <row padding="24" gap="16" cross="center" background="surface">
+    <icon name="archive" width="28" height="28" foreground="accent" />
+    <column gap="4" grow="1">
+      <text size="heading">RelayJS</text>
+      <text foreground="text_muted">Your files. Your devices. Verified.</text>
+    </column>
+    <if test="{connected}">
+      <if test="{writable}"><badge>Publisher</badge></if>
+      <else><badge>Reader</badge></else>
+      <if test="{seeding}"><badge>Sharing with trusted devices</badge></if>
+      <button icon="refresh-cw" variant="secondary" disabled="{actionsDisabled}" on-press="refresh">Sync</button>
     </if>
-    <else>
-      <text>Your artifact registry</text>
-      <text>Publish a version. Share it with trusted devices. Verify every download.</text>
-      <text>The desktop interface is a preview. Use the relay CLI to manage artifacts.</text>
-    </else>
-  </column>
-  <status-bar>Desktop preview | Registry backend not connected</status-bar>
+  </row>
+  <separator />
+  <row gap="0" grow="1">
+    <column width="192" padding="16" gap="8" background="surface_subtle">
+      <button icon="archive" variant="ghost" on-press="artifacts_page">Artifacts</button>
+      <button icon="plus" variant="ghost" on-press="publish_page">Publish</button>
+      <button icon="circle-dot" variant="ghost" on-press="devices_page">Trusted devices</button>
+      <button icon="clock" variant="ghost" disabled="{busy}" on-press="history_page">Transfer history</button>
+      <button icon="settings" variant="ghost" on-press="settings_page">Settings</button>
+      <spacer grow="1" />
+      <button icon="settings" variant="ghost" on-press="registry_page">Registry</button>
+    </column>
+    <separator />
+    <scroll grow="1">
+      <column padding="28" gap="20">
+        <if test="{noRegistry}">
+          <alert text="Connect your registry">
+            <text wrap="true">Create a registry to publish files, or join one using its public registry key.</text>
+            <button variant="primary" on-press="registry_page">Set up registry</button>
+          </alert>
+        </if>
+        <if test="{artifactsPage}">
+          <row cross="center" gap="12">
+            <column grow="1" gap="4">
+              <text size="heading">Artifacts</text>
+              <text foreground="text_muted">{artifactTotal} versions in this registry</text>
+            </column>
+            <if test="{seeding}"><button icon="pause" disabled="{actionsDisabled}" on-press="seed_stop">Stop sharing</button></if>
+            <else><button icon="play" disabled="{actionsDisabled}" on-press="seed_start">Start sharing</button></else>
+          </row>
+          <column gap="8">
+            <for each="artifacts" key="reference" as="artifact">
+              <panel padding="16">
+                <column gap="6">
+                  <list-item icon="file-text" on-press="select_artifact:{artifact.reference}">{artifact.name}@{artifact.version}</list-item>
+                  <text foreground="text_muted">{artifact.filename} · {artifact.size} bytes</text>
+                  <text foreground="text_muted">SHA-256 {artifact.sha256}</text>
+                </column>
+              </panel>
+            </for>
+            <else><text foreground="text_muted">No artifacts on this page. Publish a file or sync with a trusted device.</text></else>
+          </column>
+          <row cross="center" gap="12">
+            <button variant="ghost" disabled="{previousArtifactsDisabled}" on-press="artifact_previous">Previous</button>
+            <text grow="1" foreground="text_muted">Offset {artifactOffset} · {artifactTotal} total</text>
+            <button variant="ghost" disabled="{nextArtifactsDisabled}" on-press="artifact_next">Next</button>
+          </row>
+          <separator />
+          <text size="heading">Get a verified copy</text>
+          <text foreground="text_muted" wrap="true">Select an artifact above or enter its exact name and version. Existing output files are never replaced.</text>
+          <row gap="12">
+            <text-field grow="1" text="{nameText}" label="Artifact name" placeholder="Artifact name" disabled="{busy}" on-input="name_edit" />
+            <text-field width="160" text="{versionText}" label="Version" placeholder="Version" disabled="{busy}" on-input="version_edit" />
+          </row>
+          <text-field text="{destinationText}" label="Save to file path" placeholder="Full path for the downloaded file" disabled="{busy}" on-input="destination_edit" on-submit="fetch" />
+          <button variant="secondary" disabled="{busy}" on-press="choose_destination">Choose save location</button>
+          <row gap="12">
+            <button icon="download" variant="primary" disabled="{actionsDisabled}" on-press="fetch">Download</button>
+            <button icon="save" variant="secondary" disabled="{actionsDisabled}" on-press="mirror">Keep offline in registry</button>
+          </row>
+        </if>
+        <if test="{publishPage}">
+          <text size="heading">Publish a version</text>
+          <text foreground="text_muted" wrap="true">Share a file with trusted devices. Every version is immutable and every download is checked against its SHA-256 digest.</text>
+          <text>Source file</text>
+          <button variant="secondary" disabled="{busy}" on-press="choose_source">Choose source file</button>
+          <text-field text="{sourceText}" label="Source file path" placeholder="Full path to an existing file" disabled="{busy}" on-input="source_edit" />
+          <row gap="12">
+            <column gap="8" grow="1"><text>Artifact name</text><text-field text="{nameText}" placeholder="my-app" label="Publish artifact name" disabled="{busy}" on-input="name_edit" /></column>
+            <column gap="8" width="180"><text>Version</text><text-field text="{versionText}" placeholder="1.0.0" label="Publish version" disabled="{busy}" on-input="version_edit" /></column>
+          </row>
+          <button icon="plus" variant="primary" disabled="{publishDisabled}" on-press="publish">Publish file</button>
+          <text foreground="text_muted" wrap="true">Publishing requires the original publisher registry. Archive a folder before publishing it. Downloaded artifacts are never executed.</text>
+        </if>
+        <if test="{devicesPage}">
+          <text size="heading">Trusted devices</text>
+          <text foreground="text_muted" wrap="true">Both devices must trust each other's public device identity before they can replicate. Trust grants access to the whole registry.</text>
+          <panel padding="16"><column gap="12">
+            <text>Your public device identity</text>
+            <text wrap="true">{identity}</text>
+            <button icon="copy" variant="secondary" disabled="{actionsDisabled}" on-press="copy_identity">Copy device identity</button>
+          </column></panel>
+          <text>Device identity to authorize</text>
+          <text-field text="{peerText}" label="Peer public identity" placeholder="64-character public device identity" disabled="{busy}" on-input="peer_edit" />
+          <row gap="12">
+            <button icon="plus" variant="primary" disabled="{actionsDisabled}" on-press="trust_peer">Trust device</button>
+            <button icon="x" variant="secondary" disabled="{actionsDisabled}" on-press="untrust_peer">Remove trust</button>
+          </row>
+          <column gap="8">
+            <for each="peers" key="key" as="peer"><list-item on-press="select_peer:{peer.key}">{peer.key}</list-item></for>
+            <else><text foreground="text_muted">No trusted devices on this page.</text></else>
+          </column>
+          <row cross="center" gap="12">
+            <button variant="ghost" disabled="{previousPeersDisabled}" on-press="peer_previous">Previous</button>
+            <text grow="1" foreground="text_muted">Offset {peerOffset} · {peerTotal} devices</text>
+            <button variant="ghost" disabled="{nextPeersDisabled}" on-press="peer_next">Next</button>
+          </row>
+        </if>
+        <if test="{registryPage}">
+          <text size="heading">Registry</text>
+          <text foreground="text_muted" wrap="true">Open a registry on this computer or create a separate directory for a new one. Your last selection is restored on startup.</text>
+          <text>Registry directory</text>
+          <button variant="secondary" disabled="{busy}" on-press="choose_store">Choose registry folder</button>
+          <text-field text="{storeText}" label="Registry directory" placeholder="Leave blank to use the application registry directory" disabled="{busy}" on-input="store_edit" />
+          <row gap="12">
+            <button icon="folder-open" variant="primary" disabled="{busy}" on-press="open_registry">Open existing</button>
+            <button icon="plus" variant="secondary" disabled="{busy}" on-press="create_registry">Create new</button>
+          </row>
+          <separator />
+          <text>Join another publisher's registry</text>
+          <text-field text="{keyText}" label="Public registry key" placeholder="64-character public registry key" disabled="{busy}" on-input="key_edit" />
+          <button icon="git-pull-request" variant="secondary" disabled="{busy}" on-press="join_registry">Join registry</button>
+          <text foreground="text_muted" wrap="true">Use a fresh directory when joining a different registry. Existing identities and registry data are never replaced.</text>
+          <if test="{connected}">
+            <panel padding="16"><column gap="12">
+              <text>Active registry directory</text><text wrap="true">{activeStore}</text>
+              <text>Public registry key</text><text wrap="true">{registryKey}</text>
+              <row gap="12">
+                <button icon="copy" disabled="{actionsDisabled}" on-press="copy_key">Copy registry key</button>
+                <button variant="secondary" disabled="{actionsDisabled}" on-press="close_registry">Close registry</button>
+              </row>
+            </column></panel>
+          </if>
+          <separator />
+          <text size="heading">Recovery</text>
+          <text wrap="true">Encrypted backups include publisher keys and cached files. Keep the passphrase separately. To recover, enter a new directory above; it must not exist yet.</text>
+          <row gap="12">
+            <button disabled="{actionsDisabled}" on-press="backup">Create encrypted backup</button>
+            <button disabled="{busy}" on-press="restore">Recover backup</button>
+          </row>
+          <text foreground="text_muted" wrap="true">Signing keys stay on this device. Registry data is not encrypted at rest.</text>
+        </if>
+        <if test="{historyPage}">
+          <text size="heading">Transfer history</text>
+          <text wrap="true">Latest 20 transfers. Cached blocks survive interruption. File exports restart and never overwrite an existing destination.</text>
+          <for each="history" key="id" as="task">
+            <panel padding="12"><column gap="6">
+              <list-item on-press="select_history:{task.id}">{task.operation} · {task.status} · {task.started}</list-item>
+              <text wrap="true">{task.message}</text>
+            </column></panel>
+          </for>
+          <else><text>No transfer history yet.</text></else>
+          <button disabled="{retryDisabled}" on-press="retry">Retry selected transfer</button>
+        </if>
+        <if test="{settingsPage}">
+          <text size="heading">Settings and diagnostics</text>
+          <text-field text="{bootstrapText}" label="Bootstrap nodes" placeholder="Leave blank for default discovery; host:port,host:port" disabled="{busy}" on-input="bootstrap_edit" />
+          <text-field text="{quotaText}" label="Storage budget in bytes" placeholder="Leave blank for no budget" disabled="{busy}" on-input="quota_edit" />
+          <text wrap="true">Storage budgets check space before transfers. Background sharing can grow the cache; use filesystem quotas for a hard limit. Stop sharing before changing discovery.</text>
+          <row gap="12">
+            <button disabled="{busy}" on-press="save_preferences">Save settings</button>
+            <button disabled="{busy}" on-press="diagnostics">Connection diagnostics</button>
+          </row>
+          <separator />
+          <text>Storage cleanup removes only unreferenced content from the publisher. Published versions remain available.</text>
+          <row gap="12">
+            <button disabled="{publishDisabled}" on-press="cleanup_preview">Preview cleanup</button>
+            <button disabled="{publishDisabled}" on-press="cleanup">Remove orphan content</button>
+          </row>
+          <separator />
+          <text>Application updates are authenticated using the release key embedded in the installed build.</text>
+          <row gap="12">
+            <button disabled="{busy}" on-press="update_check">Check for updates</button>
+            <button disabled="{busy}" on-press="update_stage">Download verified update</button>
+          </row>
+        </if>
+        <text wrap="true" foreground="text_muted">{detail}</text>
+        <if test="{failed}"><alert text="Operation needs attention"><text wrap="true">{notice}</text></alert></if>
+
+      </column>
+    </scroll>
+  </row>
+  <if test="{busy}">
+    <row cross="center" gap="12"><spinner width="16" height="16" /><text grow="1" wrap="true">{notice}</text><button disabled="{cancelDisabled}" on-press="cancel">Cancel</button></row>
+    <text foreground="text_muted">{progressDone} / {progressTotal} bytes</text>
+  </if>
+  <separator />
+  <status-bar>{notice}</status-bar>
 </column>

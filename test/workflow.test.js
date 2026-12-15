@@ -1,21 +1,27 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { EventEmitter } from 'node:events'
+import test from 'node:test'
 import createTestnet from '@hyperswarm/testnet'
-import { initRegistry, joinRegistry, openRegistry } from '@relayjs/core'
-import { publishArtifact } from '@relayjs/core'
-import { createFileAccess } from '@relayjs/core'
+import {
+  createFileAccess,
+  initRegistry,
+  joinRegistry,
+  openRegistry,
+  publishArtifact,
+} from '@relayjs/core'
 import { run } from '../packages/cli/dist/src/cli.js'
 
-test('CLI fetch uses a replica after publisher shutdown and reports unavailable peers', { timeout: 30_000 }, async t => {
+test('CLI fetch uses a replica after publisher shutdown and reports unavailable peers', {
+  timeout: 30_000,
+}, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'artifact-workflow-'))
   const network = await createTestnet(3)
   const registries = []
   t.after(async () => {
-    await Promise.all(registries.map(registry => registry.close()))
+    await Promise.all(registries.map((registry) => registry.close()))
     await network.destroy()
     await rm(directory, { recursive: true, force: true })
   })
@@ -36,12 +42,33 @@ test('CLI fetch uses a replica after publisher shutdown and reports unavailable 
   const bytes = Buffer.alloc(200_000, 67)
   const source = join(directory, 'build.bin')
   await writeFile(source, bytes)
-  await publishArtifact({ registry: publisher, files: createFileAccess() }, { source, name: 'build', version: '1' })
+  await publishArtifact(
+    { registry: publisher, files: createFileAccess() },
+    { source, name: 'build', version: '1' },
+  )
   await publisher.connect({ bootstrap: network.bootstrap })
   const bootstrap = network.bootstrap.map(({ host, port }) => `${host}:${port}`).join(',')
   const capture = []
-  const deps = { stdout: { write: text => capture.push(JSON.parse(text)) }, signalSource: new EventEmitter() }
-  const fetch = (store, output, timeout = '8000') => run(['fetch', 'build@1', '--store', store, '--output', output, '--bootstrap', bootstrap, '--timeout', timeout], deps)
+  const deps = {
+    stdout: { write: (text) => capture.push(JSON.parse(text)) },
+    signalSource: new EventEmitter(),
+  }
+  const fetch = (store, output, timeout = '8000') =>
+    run(
+      [
+        'fetch',
+        'build@1',
+        '--store',
+        store,
+        '--output',
+        output,
+        '--bootstrap',
+        bootstrap,
+        '--timeout',
+        timeout,
+      ],
+      deps,
+    )
   await fetch(readerPath, join(directory, 'first.bin'))
   assert.deepEqual(await readFile(join(directory, 'first.bin')), bytes)
   await publisher.close()

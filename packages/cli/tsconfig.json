@@ -5,10 +5,7 @@
     "outDir": "dist",
     "tsBuildInfoFile": "tsconfig.tsbuildinfo"
   },
-  "include": [
-    "src/**/*.ts",
-    "bin/**/*.ts"
-  ],
+  "include": ["src/**/*.ts", "bin/**/*.ts"],
   "references": [
     {
       "path": "../core"

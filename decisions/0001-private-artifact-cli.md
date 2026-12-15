@@ -24,25 +24,25 @@ flowchart TD
 
 The CLI wires concrete adapters into use cases. Domain code imports no framework. Use cases accept plain objects and streams through ports rather than importing filesystem or networking implementations. There is no service framework, dependency-injection container, or generic repository hierarchy.
 
-| Boundary | Responsibility |
-| --- | --- |
-| `packages/core/src/domain/artifact.ts` | Safe exact references and manifest validation |
-| `packages/core/src/application/ports.ts` | Typed registry, file, stream, and cancellation contracts |
-| `packages/core/src/application/artifacts.ts` | Immutable publish, resolve, fetch, mirror, list |
-| `packages/core/src/infrastructure/files.ts` | Snapshot a regular file; stream hashing; verified export without overwrite |
-| `packages/core/src/infrastructure/registry.ts` | Persistence, signing-key ownership, device identity, trust, replication |
-| `packages/cli/src/cli.ts` | Parse input, compose adapters, emit JSON, enforce deadlines, close resources |
+| Boundary                                       | Responsibility                                                               |
+| ---------------------------------------------- | ---------------------------------------------------------------------------- |
+| `packages/core/src/domain/artifact.ts`         | Safe exact references and manifest validation                                |
+| `packages/core/src/application/ports.ts`       | Typed registry, file, stream, and cancellation contracts                     |
+| `packages/core/src/application/artifacts.ts`   | Immutable publish, resolve, fetch, mirror, list                              |
+| `packages/core/src/infrastructure/files.ts`    | Snapshot a regular file; stream hashing; verified export without overwrite   |
+| `packages/core/src/infrastructure/registry.ts` | Persistence, signing-key ownership, device identity, trust, replication      |
+| `packages/cli/src/cli.ts`                      | Parse input, compose adapters, emit JSON, enforce deadlines, close resources |
 
 ## Data model
 
 One state directory owns one registry membership and one device identity. The publisher's Corestore contains the registry writing keys; a joined device has read-only access to the registry. A device's Hyperswarm identity is distinct from the registry public key.
 
-| Record | Fields / location |
-| --- | --- |
-| Local configuration | Schema version, registry public key, device keypair, trusted peer public keys |
-| Artifact manifest | `schema: 1`, `name`, `version`, informational `filename`, byte `size`, `sha256` |
-| Manifest path | `/artifacts/<name>/<version>.json` in Hyperdrive |
-| Blob path | `/blobs/<sha256>` in Hyperdrive |
+| Record              | Fields / location                                                               |
+| ------------------- | ------------------------------------------------------------------------------- |
+| Local configuration | Schema version, registry public key, device keypair, trusted peer public keys   |
+| Artifact manifest   | `schema: 1`, `name`, `version`, informational `filename`, byte `size`, `sha256` |
+| Manifest path       | `/artifacts/<name>/<version>.json` in Hyperdrive                                |
+| Blob path           | `/blobs/<sha256>` in Hyperdrive                                                 |
 
 Names and versions are bounded safe path segments. Versions are exact opaque labels; there are no semantic-version ranges, mutable tags, or release channels yet. The CLI refuses to replace a name/version. The signing-key owner is trusted: these rules do not stop an owner from modifying storage using another program.
 

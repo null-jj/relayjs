@@ -5,28 +5,17 @@
   "display_name": "RelayJS",
   "description": "Trusted-peer artifact registry",
   "version": "0.1.0",
-  "icons": [
-    "assets/icon.png"
-  ],
-  "platforms": [
-    "windows",
-    "linux",
-    "macos"
-  ],
-  "permissions": [
-    "view"
-  ],
-  "capabilities": [
-    "native_views",
-    "gpu_surfaces"
-  ],
+  "icons": ["assets/icon.png"],
+  "platforms": ["windows", "linux", "macos"],
+  "permissions": ["view", "clipboard"],
+  "capabilities": ["native_views", "gpu_surfaces", "clipboard"],
   "shell": {
     "windows": [
       {
         "label": "main",
         "title": "RelayJS",
-        "width": 960,
-        "height": 640,
+        "width": 1180,
+        "height": 820,
         "views": [
           {
             "label": "main-canvas",
@@ -47,10 +36,7 @@
   },
   "security": {
     "navigation": {
-      "allowed_origins": [
-        "zero://app",
-        "zero://inline"
-      ],
+      "allowed_origins": ["zero://app", "zero://inline"],
       "external_links": {
         "action": "deny"
       }

@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "corestore": "^7.12.4",
+    "fs-native-extensions": "^1.5.1",
     "hypercore-crypto": "^3.7.0",
     "hyperdrive": "^13.3.3",
     "hyperswarm": "^4.17.1",

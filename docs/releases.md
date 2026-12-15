@@ -48,10 +48,10 @@ uses a temporary project instead.
 
 ## Development and production
 
-| Setup | Branch | Command | Default registry | Distribution |
-| --- | --- | --- | --- | --- |
-| Development | `main` | `pnpm run dev <command>` | `.relayjs/development` | CI tarball artifacts |
-| Production | `production` | installed `relay <command>` | `~/.pear-artifact` | Tagged GitHub Releases |
+| Setup       | Branch       | Command                     | Default registry       | Distribution           |
+| ----------- | ------------ | --------------------------- | ---------------------- | ---------------------- |
+| Development | `main`       | `pnpm run dev <command>`    | `.relayjs/development` | CI tarball artifacts   |
+| Production  | `production` | installed `relay <command>` | `~/.pear-artifact`     | Tagged GitHub Releases |
 
 Development commands build the current TypeScript before running. For example:
 
@@ -113,3 +113,106 @@ retrying. Correct an incomplete draft explicitly; use a new version for changes
 to an already published release.
 
 Windows installation is not covered by this initial release matrix. The CLI runs on Node.js.
+
+## Desktop installation and updates
+
+Desktop archives include their own Node runtime. Linux uses a `.tar.gz` and
+requires GTK 4. Install `zenity` on Linux for the registry and artifact pickers
+and for entry of backup passphrases. macOS and Windows use `.zip` archives.
+
+Download and verify the archive and its matching SHA-256 checksum before
+extracting it into a new directory. Obtain both from the release publisher.
+macOS trusted releases have a stapled notarization ticket, and Windows trusted
+releases have signed executables. A local package uses ad-hoc signing on macOS
+and disables application updates.
+
+Close RelayJS, then run the command for your platform from the root of the
+extracted application. On macOS, this is the directory ending in `.app`.
+
+| Platform             | Installer command                                                                                  | User-local installation                        |
+| -------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| macOS                | `./Contents/Resources/backend/relayjs-node Contents/Resources/backend/release/install.mjs install` | `~/Applications/RelayJS.app`                   |
+| Windows (PowerShell) | `.\resources\backend\relayjs-node.exe .\resources\backend\release\install.mjs install`             | `%LOCALAPPDATA%\Programs\RelayJS`              |
+| Linux                | `./resources/backend/relayjs-node resources/backend/release/install.mjs install`                   | `${XDG_DATA_HOME:-~/.local/share}/relayjs/app` |
+
+Run the installed `.app`, `bin/relayjs.exe`, or `bin/relayjs` as appropriate.
+Installation uses a staged copy and retains one previous version on upgrades.
+A failed replacement restores the prior application. To switch back to the
+retained version, close RelayJS and repeat the command from an extracted copy
+with `rollback` in place of `install`. Use `uninstall` to remove both installed
+versions. These actions preserve registries, identities, preferences, and
+downloads in the separate state directory.
+
+If an installer process is interrupted, its PID is in `desktop-lifecycle/installer.lock`
+under the desktop state directory. Confirm that PID has exited before removing the
+stale lock. Preserve the `.previous` application and any `.relayjs-install-*` recovery
+directories beside the installation until you confirm the current app is usable.
+
+In a trusted build, **Settings** offers **Check for updates** and **Download
+verified update**. The updater verifies the Ed25519 signature using the release
+public key embedded in the installed build. It checks the platform, architecture,
+version, expiration, and registry store format before downloading. It requires
+HTTPS and verifies the exact byte count and SHA-256 digest. The result is a
+verified archive in the desktop state directory's `updates` folder. Close
+RelayJS, extract that archive into a new directory, and run the installer command
+above to apply the update. Registry artifact downloads and application updates
+use separate trust paths.
+
+## Build trusted desktop releases
+
+The **Desktop apps** workflow runs local-mode packages on Linux, macOS, and
+Windows. A manual workflow run on `production` with `trusted_release` selected
+builds trusted release artifacts. Configure a protected `desktop-release`
+environment and dedicated macOS and Windows runners labeled `relayjs-signing`.
+Use a supported runner architecture and keep the Apple and Windows signing
+credentials on their respective runners.
+
+- **macOS.** Install the Developer ID Application certificate and its private key in
+  an accessible keychain and configure an Apple `notarytool` keychain profile.
+  Set `RELAY_DESKTOP_MAC_IDENTITY`, `RELAY_DESKTOP_MAC_NOTARY_PROFILE`, and, for
+  a dedicated keychain, `RELAY_DESKTOP_MAC_KEYCHAIN`. The packager signs nested
+  code and the bundle, submits it to Apple, staples the accepted ticket, then
+  builds the final archive. [Apple notarization documentation](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+- **Windows.** Install the Authenticode signing certificate and private key in the
+  runner user's certificate store. Set `RELAY_DESKTOP_WINDOWS_CERT_THUMBPRINT`,
+  `RELAY_DESKTOP_WINDOWS_SIGNTOOL` to the Windows SDK executable, and
+  `RELAY_DESKTOP_WINDOWS_TIMESTAMP_URL` to an HTTPS RFC 3161 timestamp service.
+  The packager signs and verifies the launcher, UI, runtime, and native addons
+  before creating the ZIP. [Microsoft SignTool documentation](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+- **Application updates.** Set the `RELAY_DESKTOP_UPDATE_PRIVATE_KEY` environment
+  secret to an Ed25519 private key in PKCS#8 PEM format. Set
+  `RELAY_DESKTOP_UPDATE_PUBLIC_KEY` to its SPKI PEM public key and
+  `RELAY_DESKTOP_UPDATE_MANIFEST_BASE_URL` to the stable HTTPS directory for latest
+  manifests. Set the workflow input `asset_base_url` to the versioned HTTPS
+  directory where the final archives will live. For a local trusted build, pass
+  that value via `RELAY_DESKTOP_UPDATE_ASSET_BASE_URL`.
+
+Set the desktop version in `apps/desktop/app.json` and
+`apps/desktop/package.json` to a stable `major.minor.patch` version. On a
+configured host, the equivalent commands are
+
+```sh
+pnpm --filter @relayjs/desktop run package --release
+pnpm --filter @relayjs/desktop run package:check --release
+```
+
+Trusted packaging fails when signing or update configuration is missing or
+invalid. The packager computes checksums and signs the per-platform update
+manifest after completing the final archive. Package verification rechecks the
+archive digest, platform signatures where applicable, signed manifest, and
+bundled-runtime smoke tests on the target platform.
+
+The workflow retains outputs as CI artifacts. To distribute a release, publish
+the archives and checksums to the versioned directory first. Then place the
+corresponding `relayjs-desktop-<platform>-<arch>.update.json` files in the stable
+manifest directory. Platform names are `linux`, `darwin`, and `win32`.
+Manifests expire after 90 days. If you replace the signing key, distribute a
+new installation through the trusted release channel to establish the new pin.
+
+Desktop registry and output paths must be absolute and outside the application
+installation. Installation, rollback, and removal refuse to displace a tree
+containing `.relay.lock` or a `registry.json`/`store` pair. If an older desktop
+created a registry inside its application directory, quit RelayJS and move that
+registry into a separate data directory before changing the installation. Keep
+its complete contents together. Application data remains separate from all
+installer operations.

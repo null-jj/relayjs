@@ -1,16 +1,24 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { initRegistry, openRegistry } from '@relayjs/core'
-import { createFileAccess } from '@relayjs/core'
-import { publishArtifact, fetchArtifact, listArtifacts } from '@relayjs/core'
+import test from 'node:test'
+import {
+  createFileAccess,
+  fetchArtifact,
+  initRegistry,
+  listArtifacts,
+  openRegistry,
+  publishArtifact,
+} from '@relayjs/core'
 
-test('published multi-block artifacts survive restart and export without a network', async t => {
+test('published multi-block artifacts survive restart and export without a network', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'artifact-persistence-'))
   let registry
-  t.after(async () => { await registry?.close(); await rm(directory, { recursive: true, force: true }) })
+  t.after(async () => {
+    await registry?.close()
+    await rm(directory, { recursive: true, force: true })
+  })
   registry = await initRegistry(join(directory, 'state'))
   const files = createFileAccess()
   const source = join(directory, 'build.bin')

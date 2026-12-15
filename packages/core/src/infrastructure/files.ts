@@ -1,17 +1,17 @@
-import type { FileAccess, Integrity } from '../application/ports.js'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { open, mkdir, mkdtemp, rm, link } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
-import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
+import { constants, createReadStream, createWriteStream } from 'node:fs'
+import { link, mkdir, mkdtemp, open, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve } from 'node:path'
 import { Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import type { FileAccess, Integrity, TransferOptions } from '../application/ports.js'
 
 function meter(expected?: Integrity) {
   const hash = createHash('sha256')
   let size = 0
   const stream: Transform & { result?: Integrity } = new Transform({
-    transform(chunk, encoding, callback) {
+    transform(chunk, _encoding, callback) {
       size += chunk.length
       if (!Number.isSafeInteger(size) || (expected && size > expected.size)) {
         callback(new Error('Artifact exceeds its declared size'))
@@ -33,21 +33,30 @@ function meter(expected?: Integrity) {
   return stream
 }
 
-export function createFileAccess(): FileAccess {
+export function createFileAccess({ signal }: TransferOptions = {}): FileAccess {
   return {
     async prepare(source) {
-      const handle = await open(source, 'r')
+      signal?.throwIfAborted()
+      const handle = await open(source, constants.O_RDONLY | constants.O_NONBLOCK)
       let directory: string | undefined
       try {
-        if (!(await handle.stat()).isFile()) throw new Error('Publish source must be a regular file')
-        const snapshotDirectory = directory = await mkdtemp(join(tmpdir(), 'pear-artifact-publish-'))
+        if (!(await handle.stat()).isFile())
+          throw new Error('Publish source must be a regular file')
+        directory = await mkdtemp(join(tmpdir(), 'pear-artifact-publish-'))
+        const snapshotDirectory = directory
         const path = join(directory, 'snapshot')
         const measured = meter()
-        await pipeline(handle.createReadStream(), measured, createWriteStream(path, { flags: 'wx', mode: 0o600 }))
+        await pipeline(
+          handle.createReadStream(),
+          measured,
+          createWriteStream(path, { flags: 'wx', mode: 0o600 }),
+          { signal },
+        )
         if (!measured.result) throw new Error('File hashing did not complete')
         const readers = new Set<ReturnType<typeof createReadStream>>()
         return {
-          ...measured.result, filename: basename(source),
+          ...measured.result,
+          filename: basename(source),
           stream: () => {
             const reader = createReadStream(path)
             readers.add(reader)
@@ -58,11 +67,14 @@ export function createFileAccess(): FileAccess {
             return reader
           },
           cleanup: async () => {
-            const closing = [...readers].map(reader => new Promise<void>(resolve => {
-              if (reader.closed) return resolve()
-              reader.once('close', resolve)
-              reader.destroy()
-            }))
+            const closing = [...readers].map(
+              (reader) =>
+                new Promise<void>((resolve) => {
+                  if (reader.closed) return resolve()
+                  reader.once('close', resolve)
+                  reader.destroy()
+                }),
+            )
             await Promise.all(closing)
             await rm(snapshotDirectory, { recursive: true, force: true })
           },
@@ -84,14 +96,20 @@ export function createFileAccess(): FileAccess {
         await mkdir(dirname(target), { recursive: true })
         directory = await mkdtemp(join(dirname(target), '.pear-artifact-fetch-'))
         const temporary = join(directory, 'download')
-        await pipeline(readable, meter(manifest), createWriteStream(temporary, { flags: 'wx', mode: 0o600 }), { signal })
+        await pipeline(
+          readable,
+          meter(manifest),
+          createWriteStream(temporary, { flags: 'wx', mode: 0o600 }),
+          { signal },
+        )
         // A same-filesystem hard link publishes complete verified bytes without
         // replacing an existing path, including a symlink created concurrently.
         signal?.throwIfAborted()
         await link(temporary, target)
       } catch (error) {
         readable.destroy()
-        if (error instanceof Error && 'code' in error && error.code === 'EEXIST') throw new Error('Output already exists; choose a different path')
+        if (error instanceof Error && 'code' in error && error.code === 'EEXIST')
+          throw new Error('Output already exists; choose a different path')
         throw error
       } finally {
         if (directory) await rm(directory, { recursive: true, force: true })
@@ -99,7 +117,16 @@ export function createFileAccess(): FileAccess {
     },
 
     async verify(readable, manifest, { signal } = {}) {
-      await pipeline(readable, meter(manifest), new Writable({ write(chunk, encoding, callback) { callback() } }), { signal })
+      await pipeline(
+        readable,
+        meter(manifest),
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            callback()
+          },
+        }),
+        { signal },
+      )
     },
   }
 }
