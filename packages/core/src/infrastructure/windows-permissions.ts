@@ -4,6 +4,13 @@ import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
+
+export function windowsPowerShellEnvironment(environment: NodeJS.ProcessEnv = process.env) {
+  return Object.fromEntries(
+    Object.entries(environment).filter(([name]) => name.toLowerCase() !== 'psmodulepath'),
+  )
+}
+
 const checkPermissions = Buffer.from(
   `
 $ErrorActionPreference = 'Stop'
@@ -82,7 +89,7 @@ export async function assertPrivateWindowsDirectory(directory: string, checkStor
     await run(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', checkPermissions], {
       windowsHide: true,
       env: {
-        ...process.env,
+        ...windowsPowerShellEnvironment(),
         RELAY_WINDOWS_PRIVATE_PATH: existing,
         RELAY_WINDOWS_CHECK_STORE: checkStore && existing === directory ? '1' : '0',
       },
