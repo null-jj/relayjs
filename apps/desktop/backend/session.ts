@@ -40,10 +40,16 @@ export interface DesktopUpdater {
   stage(options: { signal: AbortSignal }): Promise<{ version: string; archivePath: string }>
 }
 type Emit = (event: DesktopEvent) => void
+
+function trustStoreKey(registry: Registry): string {
+  return JSON.stringify([registry.state, registry.identity])
+}
+
 export class DesktopSession {
   private registry: Registry | undefined
   private store = ''
   private seeding = false
+  private readonly pendingRevocations = new Map<string, Set<string>>()
   private restored = false
   private closed = false
   private tail: Promise<void> = Promise.resolve()
@@ -185,7 +191,12 @@ export class DesktopSession {
           // Closing Hypercore releases pending reads; reopen only after the
           // interrupted operation settled so the next request cannot race it.
           if (this.store) this.registry = await openRegistry(this.store).catch(() => undefined)
-          if (restartSeed && this.registry && !this.closed) {
+          if (
+            restartSeed &&
+            this.registry &&
+            !this.closed &&
+            !this.pendingRevocations.has(trustStoreKey(this.registry))
+          ) {
             await this.connect(this.registry)
             this.seeding = true
           }
@@ -247,6 +258,8 @@ export class DesktopSession {
     this.seeding = false
   }
   private async connect(registry: Registry) {
+    if (this.pendingRevocations.has(trustStoreKey(registry)))
+      throw new Error('Retry removing peer trust before sharing this registry again')
     const bootstrap = this.state.bootstrap
       ? this.state.bootstrap.split(',').map((host) => host.trim())
       : this.bootstrap?.bootstrap
@@ -254,6 +267,16 @@ export class DesktopSession {
     // Known trusted identities can connect directly while topic discovery is
     // still announcing, including after a temporary reader is reopened.
     for (const peer of registry.trustedPeers()) swarm.joinPeer(Buffer.from(peer, 'hex'))
+  }
+  private clearSavedRevocations(registry: Registry) {
+    const key = trustStoreKey(registry)
+    const pending = this.pendingRevocations.get(key)
+    if (!pending) return
+    const trusted = new Set(registry.trustedPeers())
+    for (const peer of pending) {
+      if (!trusted.has(peer)) pending.delete(peer)
+    }
+    if (pending.size === 0) this.pendingRevocations.delete(key)
   }
   private async withConnection(
     registry: Registry,
@@ -306,11 +329,23 @@ export class DesktopSession {
       }
       switch (request.operation) {
         case 'trust':
+          if (this.pendingRevocations.get(trustStoreKey(registry))?.has(request.peer.toLowerCase()))
+            throw new Error('Retry removing trust for this peer before trusting it again')
           await registry.trust(request.peer)
+          this.clearSavedRevocations(registry)
           break
-        case 'untrust':
-          await registry.untrust(request.peer)
+        case 'untrust': {
+          const peer = request.peer.toLowerCase()
+          if (registry.trustedPeers().includes(peer)) {
+            const key = trustStoreKey(registry)
+            const pending = this.pendingRevocations.get(key) ?? new Set<string>()
+            pending.add(peer)
+            this.pendingRevocations.set(key, pending)
+          }
+          await registry.untrust(peer)
+          this.clearSavedRevocations(registry)
           break
+        }
         case 'publish':
           await publishArtifact(ports, request)
           transfer.complete()
@@ -439,7 +474,7 @@ export class DesktopSession {
     } finally {
       if (reopen && !this.closed) {
         this.registry = await openRegistry(this.store)
-        if (sharing) {
+        if (sharing && !this.pendingRevocations.has(trustStoreKey(this.registry))) {
           await this.connect(this.registry)
           this.seeding = true
         }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -66,8 +66,10 @@ test('persists registry identity and trusted peers with restrictive config permi
 
   const config = JSON.parse(await readFile(join(directory, 'registry.json'), 'utf8'))
   assert.deepEqual(config.trustedPeers, [])
-  assert.equal((await stat(directory)).mode & 0o777, 0o700)
-  assert.equal((await stat(join(directory, 'registry.json'))).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(directory)).mode & 0o777, 0o700)
+    assert.equal((await stat(join(directory, 'registry.json'))).mode & 0o777, 0o600)
+  }
   await assert.rejects(initRegistry(directory), /already initialized/)
 })
 
@@ -181,8 +183,18 @@ test('Hyperswarm requires mutual trust before it replicates and untrust disconne
     connectedPeers: [publisher.identity],
   })
 
+  const config = join(reader.state, 'registry.json')
+  const movedConfig = join(reader.state, 'registry.saved')
+  await rename(config, movedConfig)
+  try {
+    await assert.rejects(reader.untrust(publisher.identity), /trust removal could not be saved/)
+    await eventually(
+      () => reader._swarm.connections.size === 0 && publisher._swarm.connections.size === 0,
+    )
+  } finally {
+    await rename(movedConfig, config)
+  }
   await reader.untrust(publisher.identity)
-  await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(reader._swarm.connections.size, 0)
   assert.equal(publisher._swarm.connections.size, 0)
   assert.deepEqual(reader.connectionDiagnostics().connectedPeers, [])

@@ -4,6 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@native-sdk/cli>tar': 8.1.8
+  '@native-sdk/core>tar': 8.1.8
+
 importers:
 
   .:
@@ -151,10 +155,6 @@ packages:
   '@hyperswarm/testnet@3.1.4':
     resolution: {integrity: sha512-Jw8JIZ9kdZ4R9jwJHsqctj5YeRqecw3aeCg2NS12HBXCqMioQIYzVqHs/8BWdOQCf34+BEXkwMQjba9CzaLwkg==}
     hasBin: true
-
-  '@isaacs/fs-minipass@4.0.1':
-    resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
-    engines: {node: '>=18.0.0'}
 
   '@native-sdk/cli-darwin-arm64@0.11.1':
     resolution: {integrity: sha512-GLAxoYUzAkmUSMheg+NFiMz9ZBk3PUXtiLELAjvAQOnPusBy6kOJ/mxDgmHxw5sUPeeF5R08X85E9XRIgW+m+Q==}
@@ -437,10 +437,6 @@ packages:
   bogon@1.3.0:
     resolution: {integrity: sha512-04tu0G/v0f2HPuQlSfhO635WwHDBCaITJ490rhxH9ttUlgPqOirZVKV02YB6NvPf5VkmbqJCm3bnZwrPk/eDSg==}
 
-  chownr@3.0.0:
-    resolution: {integrity: sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==}
-    engines: {node: '>=18'}
-
   codecs@3.1.0:
     resolution: {integrity: sha512-Dqx8NwvBvnMeuPQdVKy/XEF71igjR5apxBvCGeV0pP1tXadOiaLvDTXt7xh+/5wI1ASB195mXQGJbw3Ml4YDWQ==}
 
@@ -534,14 +530,6 @@ packages:
 
   kademlia-routing-table@1.0.6:
     resolution: {integrity: sha512-Ve6jwIlUCYvUzBnXnzVRHDZCFgXURW9gmF3r7n05kZs/2rNbLHXwGdcq0qIaSwdmJCvtosgR4JensnVU65hzNQ==}
-
-  minipass@7.1.3:
-    resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
-    engines: {node: '>=16 || 14 >=14.17'}
-
-  minizlib@3.1.0:
-    resolution: {integrity: sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==}
-    engines: {node: '>= 18'}
 
   mirror-drive@1.14.2:
     resolution: {integrity: sha512-1ZtS/TonGXWX0eDAGK90JapGyzOaz8IxX7mARZWPgUuZ9eEIvaoSY7bxv6/4FOW26wL8g/YcpqJpt8mMZ/QZCA==}
@@ -659,9 +647,9 @@ packages:
   sub-encoder@2.1.3:
     resolution: {integrity: sha512-Xxx04ygZo/1J3yHvaSA6VhDmiSaBQkw/PmO3YnnYFXle+tfOGToC6FcDpIfMztWZXJzuKG14b/57HMkiL58C6A==}
 
-  tar@7.5.22:
-    resolution: {integrity: sha512-MFO/QzvtAOmJbkhOaCTvbGcFN9L9b+JunIsDwaKljSOdcLMea3NJ1k9Usz/rjdfSXTq4dfzfeS7W4p4YOAAHeA==}
-    engines: {node: '>=18'}
+  tar@8.1.8:
+    resolution: {integrity: sha512-VXHSeNtzzt82VTI7WeGKcCtH1KiYYYcGk6aghfJpVlIlqxzM6TV9oI7cgJede3gEOkUMDHXBQZ8vnvr7ztvSLw==}
+    engines: {node: '>=22'}
 
   teex@1.0.1:
     resolution: {integrity: sha512-eYE6iEI62Ni1H8oIa7KlDU6uQBtqr4Eajni3wX7rpfXD8ysFx8z0+dri+KWEPWpBsxXfxu58x/0jvTVT1ekOSg==}
@@ -709,10 +697,6 @@ packages:
 
   xache@1.3.0:
     resolution: {integrity: sha512-ekAknjLTiyXJcuezqwa/cOMfFenVVY2toL4J7D3AfTn7UEDYb8JSgRnv3CK8khF7u38XZ4NjS1MXEw4RwqJ4oA==}
-
-  yallist@5.0.0:
-    resolution: {integrity: sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==}
-    engines: {node: '>=18'}
 
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
@@ -796,10 +780,6 @@ snapshots:
       - react-native-b4a
       - sodium-javascript
 
-  '@isaacs/fs-minipass@4.0.1':
-    dependencies:
-      minipass: 7.1.3
-
   '@native-sdk/cli-darwin-arm64@0.11.1':
     optional: true
 
@@ -827,7 +807,7 @@ snapshots:
   '@native-sdk/cli@0.11.1':
     dependencies:
       '@typescript/old': typescript@6.0.3
-      tar: 7.5.22
+      tar: 8.1.8
     optionalDependencies:
       '@native-sdk/cli-darwin-arm64': 0.11.1
       '@native-sdk/cli-darwin-x64': 0.11.1
@@ -841,7 +821,7 @@ snapshots:
   '@native-sdk/core@0.11.1':
     dependencies:
       '@scriptc/types': 0.3.2
-      tar: 7.5.22
+      tar: 8.1.8
 
   '@scriptc/types@0.3.2': {}
 
@@ -1025,8 +1005,6 @@ snapshots:
       compact-encoding-net: 1.3.0
     transitivePeerDependencies:
       - react-native-b4a
-
-  chownr@3.0.0: {}
 
   codecs@3.1.0:
     dependencies:
@@ -1362,12 +1340,6 @@ snapshots:
     transitivePeerDependencies:
       - bare-abort-controller
 
-  minipass@7.1.3: {}
-
-  minizlib@3.1.0:
-    dependencies:
-      minipass: 7.1.3
-
   mirror-drive@1.14.2(bare-url@2.5.4):
     dependencies:
       bare-events: 2.9.2
@@ -1596,13 +1568,7 @@ snapshots:
     transitivePeerDependencies:
       - react-native-b4a
 
-  tar@7.5.22:
-    dependencies:
-      '@isaacs/fs-minipass': 4.0.1
-      chownr: 3.0.0
-      minipass: 7.1.3
-      minizlib: 3.1.0
-      yallist: 5.0.0
+  tar@8.1.8: {}
 
   teex@1.0.1:
     dependencies:
@@ -1674,8 +1640,6 @@ snapshots:
   which-runtime@1.4.0: {}
 
   xache@1.3.0: {}
-
-  yallist@5.0.0: {}
 
   yaml@2.9.1: {}
 

@@ -1,9 +1,9 @@
 # Desktop verification
 
-Use Node 24.19 and the pinned pnpm version from `package.json`. Install with
-`pnpm install --frozen-lockfile`; run `pnpm run desktop:setup` once for the pinned
-Native SDK toolchain. Linux builds require GTK4 development libraries and
-`pkg-config`; native dialogs use `zenity`.
+Use the Node.js version in `.node-version` and the pinned pnpm version from
+`package.json`. Run `pnpm install --frozen-lockfile`. Run
+`pnpm run desktop:setup` once for the pinned Native SDK toolchain. Linux builds
+require GTK4 development libraries and `pkg-config`. Native dialogs use `zenity`.
 
 Run these checks without opening an application window:
 

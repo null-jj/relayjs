@@ -3,6 +3,7 @@ import type { FileHandle } from 'node:fs/promises'
 import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tryLock } from 'fs-native-extensions'
+import { assertPrivateWindowsDirectory } from './windows-permissions.js'
 
 export const CONFIG_FILE = 'registry.json'
 export const STORE_DIRECTORY = 'store'
@@ -26,6 +27,7 @@ export async function acquireStoreLock(
   { create = false } = {},
 ): Promise<StoreLock> {
   const requested = resolve(directory)
+  await assertPrivateWindowsDirectory(requested, true)
   if (create) await mkdir(requested, { recursive: true, mode: 0o700 })
   const state = await realpath(requested)
   const path = join(state, LOCK_FILE)

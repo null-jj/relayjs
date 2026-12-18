@@ -1,8 +1,8 @@
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Readable, Transform } from 'node:stream'
+import { Readable, Transform, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
 export const maxArchiveBytes = 1024 * 1024 * 1024
@@ -131,7 +131,10 @@ async function limitResponse(response, limit) {
 
 async function readUpdateManifest(fetcher, url, signal) {
   const response = await fetchHttps(fetcher, url, { signal, timeout: 30_000 })
-  const stream = await limitResponse(response, maxManifestBytes)
+  return readManifest(await limitResponse(response, maxManifestBytes))
+}
+
+async function readManifest(stream) {
   let length = 0
   const chunks = []
   for await (const chunk of stream) {
@@ -142,10 +145,10 @@ async function readUpdateManifest(fetcher, url, signal) {
   return Buffer.concat(chunks, length)
 }
 
-async function downloadArchive(fetcher, item, destination, signal) {
+function checkArchive(item) {
   const hash = createHash('sha256')
   let length = 0
-  const check = new Transform({
+  return new Transform({
     transform(chunk, _, done) {
       length += chunk.length
       if (length > item.bytes)
@@ -153,16 +156,47 @@ async function downloadArchive(fetcher, item, destination, signal) {
       hash.update(chunk)
       done(null, chunk)
     },
+    flush(done) {
+      if (length !== item.bytes || hash.digest('hex') !== item.sha256)
+        return done(new Error('Desktop update archive does not match the signed size and hash'))
+      done()
+    },
   })
+}
+
+async function downloadArchive(fetcher, item, destination, signal) {
   const response = await fetchHttps(fetcher, item.url, { signal, timeout: 15 * 60_000 })
   await pipeline(
     await limitResponse(response, item.bytes),
-    check,
+    checkArchive(item),
     createWriteStream(destination, { flags: 'wx', mode: 0o600 }),
     { signal },
   )
-  if (length !== item.bytes || hash.digest('hex') !== item.sha256)
-    throw new Error('Desktop update archive does not match the signed size and hash')
+}
+
+export async function verifyDesktopArchive({
+  archive,
+  manifest,
+  publicKey,
+  version,
+  platform = process.platform,
+  arch = process.arch,
+  storeFormat = 1,
+}) {
+  const bytes = await readManifest(createReadStream(manifest))
+  const item = verifyManifest(bytes, publicKey, { platform, arch, storeFormat })
+  if (item.version !== version)
+    throw new Error('Desktop archive is for a different release version')
+  await pipeline(
+    createReadStream(archive),
+    checkArchive(item),
+    new Writable({
+      write(_chunk, _encoding, done) {
+        done()
+      },
+    }),
+  )
+  return item
 }
 
 export function createDesktopUpdater({

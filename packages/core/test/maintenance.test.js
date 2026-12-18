@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
-import { lstat, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -27,6 +27,27 @@ import { encryptBackup } from '../dist/infrastructure/backup-format.js'
 const password = 'a separate recovery password'
 const peer = 'c'.repeat(64)
 const run = promisify(execFile)
+
+test('Windows rejects shared registry and recovery locations before writing keys', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const { root, directory } = await fixture(t)
+  const archive = join(root, 'backup.relay')
+  await backupRegistry({ directory, destination: archive, password })
+  const shared = join(root, 'shared')
+  await mkdir(shared)
+  await run('icacls.exe', [shared, '/grant', '*S-1-5-11:(OI)(CI)RX'])
+  const destination = join(shared, 'state')
+  await assert.rejects(initRegistry(destination), /private Windows directory/)
+  await assert.rejects(
+    restoreRegistry({ archive, destination, password }),
+    /private Windows directory/,
+  )
+  assert.deepEqual(await readdir(shared), [])
+
+  await run('icacls.exe', [join(directory, 'registry.json'), '/grant', '*S-1-5-11:R'])
+  await assert.rejects(openRegistry(directory), /private Windows directory/)
+})
 
 async function workspace(t) {
   const directory = await mkdtemp(join(tmpdir(), 'relay-maintenance-'))

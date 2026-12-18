@@ -252,10 +252,17 @@ export class Registry implements RegistryPort {
     this._assertOpen()
     const peer = hexKey(peerHex, 'peer identity').toString('hex')
     this._trusted.delete(peer)
-    await this._saveTrust()
     this._swarm?.leavePeer(Buffer.from(peer, 'hex'))
     for (const connection of this._swarm?.connections || []) {
       if (connection.remotePublicKey?.toString('hex') === peer) connection.destroy()
+    }
+    try {
+      await this._saveTrust()
+    } catch (cause) {
+      throw new Error(
+        'Peer blocked for this session, but trust removal could not be saved. Retry before restarting RelayJS.',
+        { cause },
+      )
     }
   }
 

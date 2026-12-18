@@ -10,7 +10,7 @@ import {
   ed25519PublicKey,
   packageName,
   updateAssetName,
-  verifyManifest,
+  verifyDesktopArchive,
 } from '../release/update.mjs'
 import { extractDesktopPackage } from './extract-package.mjs'
 import { appDirectory } from './native.mjs'
@@ -23,7 +23,18 @@ const arch = process.arch
 const app = JSON.parse(await readFile(join(appDirectory, 'app.json'), 'utf8'))
 const name = packageName({ platform, arch, version: app.version })
 const archive = resolve(appDirectory, '../../artifacts/desktop', name + archiveExtension(platform))
-const digest = await archiveDigest(archive)
+const trustedKey = process.argv.includes('--release')
+  ? ed25519PublicKey(process.env.RELAY_DESKTOP_UPDATE_PUBLIC_KEY)
+  : undefined
+const digest = trustedKey
+  ? await verifyDesktopArchive({
+      archive,
+      manifest: resolve(archive, '..', updateAssetName(platform, arch)),
+      publicKey: trustedKey,
+      version: app.version,
+    })
+  : await archiveDigest(archive)
+if ('url' in digest) assert.equal(new URL(digest.url).pathname.split('/').at(-1), basename(archive))
 const checksum = (await readFile(`${archive}.sha256`, 'utf8')).split(/\s+/)[0]
 assert.equal(digest.sha256, checksum, 'Desktop archive checksum mismatch')
 const directory = await mkdtemp(join(tmpdir(), 'relayjs-package-check-'))
@@ -42,18 +53,16 @@ try {
   assert.equal(metadata.version, app.version)
   assert.equal(metadata.platform, platform)
   assert.equal(metadata.arch, arch)
-  if (process.argv.includes('--release')) assert.equal(metadata.trusted, true)
-  if (metadata.trusted) {
+  assert.equal(metadata.storeFormat, 1)
+  assert.equal(metadata.trusted, Boolean(trustedKey))
+  if (trustedKey) {
+    const nodeVersion = (
+      await readFile(resolve(appDirectory, '../../.node-version'), 'utf8')
+    ).trim()
+    assert.equal(runtime.node, `v${nodeVersion}`)
     const config = JSON.parse(await readFile(join(layout.backend, 'release-config.json'), 'utf8'))
-    const trustedKey = ed25519PublicKey(process.env.RELAY_DESKTOP_UPDATE_PUBLIC_KEY)
     assert.ok(trustedKey.equals(ed25519PublicKey(config.publicKey)))
     assert.equal(config.version, app.version)
-    const bytes = await readFile(resolve(archive, '..', updateAssetName(platform, arch)))
-    const item = verifyManifest(bytes, trustedKey, { ...metadata })
-    assert.equal(item.version, app.version)
-    assert.equal(item.bytes, digest.bytes)
-    assert.equal(item.sha256, digest.sha256)
-    assert.equal(new URL(item.url).pathname.split('/').at(-1), basename(archive))
   }
   await verifyApplicationSignatures({
     directory: packageDirectory,

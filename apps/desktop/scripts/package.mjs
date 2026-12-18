@@ -26,6 +26,11 @@ const args = process.argv.slice(2)
 if (args.length && (args.length !== 1 || args[0] !== '--release'))
   throw new Error('Usage: package.mjs [--release]')
 const trusted = args.includes('--release')
+if (trusted) {
+  const version = (await readFile(resolve(appDirectory, '../../.node-version'), 'utf8')).trim()
+  if (process.versions.node !== version)
+    throw new Error(`Trusted desktop packages must use Node.js ${version} from .node-version`)
+}
 const app = JSON.parse(await readFile(join(appDirectory, 'app.json'), 'utf8'))
 const metadata = { id: app.id, version: app.version, platform, arch, storeFormat: 1, trusted }
 const signing = signingConfiguration({ platform, release: trusted })
@@ -100,6 +105,9 @@ try {
   await writeFile(
     platform === 'darwin' ? join(layout.resources, 'README.txt') : join(output, 'README.txt'),
     `RelayJS desktop\n\n${instructions} Node is included. ${status}\n\n` +
+      (trusted
+        ? 'Verify the archive before extraction using the signed manifest and an independently trusted key. See docs/releases.md in the RelayJS repository.\n\n'
+        : '') +
       'For user-local installation, run this command from the extracted application directory.\n' +
       `  ${bundledNode} ${backend}/release/install.mjs install\n` +
       'Use rollback from an extracted copy to restore the previous installation, or uninstall to remove the installed program and keep your registry data.\n\n' +

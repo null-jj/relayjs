@@ -105,7 +105,7 @@ Removing trust blocks future direct replication with that identity after the con
 
 ## Limits
 
-This is a Node CLI using Pear ecosystem libraries, not a Pear/Bare application bundle. It currently has one publisher per registry, whole-registry device trust, and no encrypted local vault, individual-user accounts, revocation of copies, release channels, npm compatibility, or managed availability service. Keep local state outside the checkout or in ignored directories. No cloud service or development server is required.
+This is a Node CLI using Pear ecosystem libraries, not a Pear/Bare application bundle. It currently has one publisher per registry, whole-registry device trust, and no encrypted local vault, individual-user accounts, revocation of copies, release channels, npm compatibility, or managed availability service. Keep local state outside the checkout or in ignored directories. On Windows, use a directory under your user profile, or restrict the registry directory and its contents to your account, SYSTEM, and Administrators. No cloud service or development server is required.
 
 ```sh
 pnpm run check

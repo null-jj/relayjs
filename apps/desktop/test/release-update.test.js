@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { createDesktopUpdater, maxArchiveBytes } from '../release/update.mjs'
 import {
   archiveDigest,
@@ -17,6 +20,7 @@ const metadata = { version: '1.10.0', platform: 'linux', arch: 'x64', storeForma
 const manifestUrl = 'https://releases.example.test/relayjs-desktop-linux-x64.update.json'
 const archiveUrl = 'https://assets.example.test/v1.10.0/relayjs-1.10.0-linux-x64.tar.gz'
 const sha256 = createHash('sha256').update(archive).digest('hex')
+const run = promisify(execFile)
 
 function makeManifest(fields = {}) {
   const payload = Buffer.from(
@@ -167,4 +171,26 @@ test('release signing pins the matching public key and signs the final archive d
   const manifest = signedUpdateManifest({ metadata, archive: path, digest, release })
   const staged = await updater({ manifest }).stage()
   assert.deepEqual(await readFile(staged.archivePath), archive)
+})
+
+test('first-install verifier authenticates the exact archive with the separately supplied key', async (t) => {
+  const { stateDirectory } = await setup(t)
+  const verifier = fileURLToPath(new URL('../scripts/verify-archive.mjs', import.meta.url))
+  const localArchive = join(stateDirectory, 'archive')
+  const manifest = join(stateDirectory, 'signed.json')
+  const key = join(stateDirectory, 'trusted.pem')
+  await writeFile(localArchive, archive)
+  await writeFile(manifest, makeManifest({ platform: process.platform, arch: process.arch }))
+  await writeFile(key, publicKey.export({ format: 'pem', type: 'spki' }))
+  const verify = (version = metadata.version) =>
+    run(process.execPath, [verifier, localArchive, manifest, key, version])
+  assert.match((await verify()).stdout, /Verified RelayJS desktop 1\.10\.0/)
+  await assert.rejects(verify('1.11.0'), /different release version/)
+  await writeFile(localArchive, Buffer.alloc(archive.length))
+  await assert.rejects(verify(), /signed size and hash/)
+  await writeFile(
+    key,
+    generateKeyPairSync('ed25519').publicKey.export({ format: 'pem', type: 'spki' }),
+  )
+  await assert.rejects(verify(), /signature is invalid/)
 })

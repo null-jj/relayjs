@@ -16,6 +16,7 @@ import { pipeline } from 'node:stream/promises'
 import { BACKUP_CHUNK_BYTES, BackupReader, decryptBackup, encryptBackup } from './backup-format.js'
 import { openRegistry, readConfig } from './registry.js'
 import { acquireStoreLock, CONFIG_FILE, isMissing, LOCK_FILE, STORE_DIRECTORY } from './state.js'
+import { assertPrivateWindowsDirectory } from './windows-permissions.js'
 
 interface BackupOptions {
   destination: string
@@ -97,6 +98,7 @@ export async function restoreRegistry({
   validatePassword(password)
   signal?.throwIfAborted()
   const target = await newDestination(destination)
+  await assertPrivateWindowsDirectory(dirname(target))
   const staging = await mkdtemp(join(dirname(target), '.relay-restore-'))
   try {
     const handle = await openRegularFile(resolve(archive))

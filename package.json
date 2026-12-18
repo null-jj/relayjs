@@ -20,7 +20,7 @@
     "desktop:check": "pnpm --filter @relayjs/desktop check",
     "desktop:build": "pnpm --filter @relayjs/desktop build",
     "desktop:dev": "pnpm --filter @relayjs/desktop dev",
-    "desktop:setup": "pnpm --filter @relayjs/desktop setup",
+    "desktop:setup": "pnpm --filter @relayjs/desktop run setup",
     "desktop:package": "pnpm --filter @relayjs/desktop package",
     "desktop:test": "pnpm run build && pnpm --filter @relayjs/desktop exec tsc -p tsconfig.backend.json && pnpm --filter @relayjs/desktop test",
     "desktop:package:check": "pnpm --filter @relayjs/desktop package:check",

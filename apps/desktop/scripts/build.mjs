@@ -39,6 +39,12 @@ export async function stageBackend() {
       }) + '\n',
     )
     await writeFile(join(temporary, 'pnpm-lock.yaml'), stringify(lock))
+    if (lock.overrides) {
+      await writeFile(
+        join(temporary, 'pnpm-workspace.yaml'),
+        stringify({ overrides: lock.overrides }),
+      )
+    }
     await pnpm(
       [
         'install',

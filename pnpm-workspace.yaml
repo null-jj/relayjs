@@ -5,3 +5,7 @@ packages:
 allowBuilds:
   "@native-sdk/cli": false
   "@native-sdk/core": false
+
+overrides:
+  "@native-sdk/cli>tar": 8.1.8
+  "@native-sdk/core>tar": 8.1.8

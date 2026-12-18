@@ -6,7 +6,7 @@ storage and networking dependencies.
 
 ## Build and check
 
-Use Node.js 24.19.0 and pnpm 11.22.0. From the repository root:
+Use the Node.js version in `.node-version` and pnpm 11.22.0. From the repository root:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -89,6 +89,11 @@ The default app-owned registry is the `registry` subdirectory. CLI defaults rema
 separate. Open an existing CLI store explicitly to use it, and close the CLI
 process before opening the same store in the app. `desktop.log` holds startup and
 native UI diagnostics and rotates at application startup.
+
+On Windows, create, open, and recover registries in a private directory under
+your user profile or in a location with equivalent ACLs. RelayJS requires access
+to be limited to your account, SYSTEM, and Administrators. If an existing registry
+has broader access, secure its directory and contents before reopening it.
 
 ## Native SDK compatibility
 

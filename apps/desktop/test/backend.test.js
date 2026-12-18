@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,6 +100,42 @@ test('persistent publisher supports binary publish, fetch, trust and safe select
     execute(reader, 'publish', { source, name: 'blocked', version: '1' }),
     /publisher/,
   )
+})
+
+test('a failed trust removal blocks sharing after desktop maintenance reopens the registry', async (t) => {
+  const directory = await setup(t)
+  const archive = join(directory, 'backup.relay')
+  const restoredStore = join(directory, 'restored')
+  const session = new DesktopSession({
+    ...options(directory),
+    timeoutMs: 20_000,
+    dialog: async (kind) => (kind === 'password' ? 'a separate recovery password' : archive),
+  })
+  t.after(() => session.close())
+  const [{ store, identity }] = await execute(session, 'create')
+  const peer = randomBytes(32).toString('hex')
+  await execute(session, 'trust', { peer })
+  await execute(session, 'backup')
+  assert.equal((await execute(session, 'seed_start'))[0].seeding, true)
+
+  const config = join(store, 'registry.json')
+  const saved = join(store, 'registry.saved')
+  await rename(config, saved)
+  try {
+    await assert.rejects(execute(session, 'untrust', { peer }), /trust removal could not be saved/)
+  } finally {
+    await rename(saved, config)
+  }
+
+  await execute(session, 'cleanup_preview')
+  assert.equal((await execute(session, 'status'))[0].seeding, false)
+  await execute(session, 'restore', { store: restoredStore })
+  assert.equal((await execute(session, 'open', { store: restoredStore }))[0].identity, identity)
+  assert.equal((await execute(session, 'untrust', { peer }))[0].peerTotal, 0)
+  await execute(session, 'open', { store })
+  await assert.rejects(execute(session, 'seed_start'), /retry removing peer trust/i)
+  assert.equal((await execute(session, 'untrust', { peer }))[0].peerTotal, 0)
+  assert.equal((await execute(session, 'seed_start'))[0].seeding, true)
 })
 
 test('pipe authentication, malformed data and short-lived client protocol', async (t) => {

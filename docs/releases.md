@@ -120,11 +120,22 @@ Desktop archives include their own Node runtime. Linux uses a `.tar.gz` and
 requires GTK 4. Install `zenity` on Linux for the registry and artifact pickers
 and for entry of backup passphrases. macOS and Windows use `.zip` archives.
 
-Download and verify the archive and its matching SHA-256 checksum before
-extracting it into a new directory. Obtain both from the release publisher.
-macOS trusted releases have a stapled notarization ticket, and Windows trusted
-releases have signed executables. A local package uses ad-hoc signing on macOS
-and disables application updates.
+For a first installation, download the archive and the signed manifest for the
+same version, platform, and architecture from the release publisher. Obtain the
+release public key in SPKI PEM format through an independently authenticated
+channel. From a trusted checkout of this repository, use a separately installed
+Node.js to verify the archive before extracting it. Verify a Linux x64 archive
+with this command.
+
+```sh
+node apps/desktop/scripts/verify-archive.mjs ./relayjs-0.1.0-linux-x64.tar.gz ./relayjs-desktop-linux-x64.update.json /path/to/trusted-release-key.pem 0.1.0
+```
+
+The verifier uses the host Node.js platform and architecture. Extract into a new,
+private directory only after verification succeeds. macOS trusted releases also
+have a stapled notarization ticket, and Windows trusted releases have signed
+executables. Local builds have no signed manifest. They use ad-hoc signing on
+macOS and disable application updates.
 
 Close RelayJS, then run the command for your platform from the root of the
 extracted application. On macOS, this is the directory ending in `.app`.
@@ -160,12 +171,17 @@ use separate trust paths.
 
 ## Build trusted desktop releases
 
-The **Desktop apps** workflow runs local-mode packages on Linux, macOS, and
-Windows. A manual workflow run on `production` with `trusted_release` selected
-builds trusted release artifacts. Configure a protected `desktop-release`
-environment and dedicated macOS and Windows runners labeled `relayjs-signing`.
-Use a supported runner architecture and keep the Apple and Windows signing
-credentials on their respective runners.
+The **Desktop apps** workflow builds local-mode packages on GitHub-hosted
+runners. For trusted releases, use a private release repository that receives
+reviewed commits on its protected `production` branch. Configure the
+`desktop-release` environment to allow deployments only from that branch and
+require reviewer approval. Restrict the `relayjs-signing` runner group to the
+private repository and to
+`OWNER/PRIVATE-REPO/.github/workflows/desktop-release.yml@refs/heads/production`,
+using the private repository's owner and name. Register the
+macOS and Windows signers in that group, using their standard OS labels, and
+keep signing credentials on their respective runners. Run **Sign desktop
+releases** manually from `production` with the versioned asset base URL.
 
 - **macOS.** Install the Developer ID Application certificate and its private key in
   an accessible keychain and configure an Apple `notarytool` keychain profile.
@@ -188,8 +204,9 @@ credentials on their respective runners.
   that value via `RELAY_DESKTOP_UPDATE_ASSET_BASE_URL`.
 
 Set the desktop version in `apps/desktop/app.json` and
-`apps/desktop/package.json` to a stable `major.minor.patch` version. On a
-configured host, the equivalent commands are
+`apps/desktop/package.json` to a stable `major.minor.patch` version. Trusted
+packages bundle the exact Node.js version in `.node-version`. On a configured
+host running that version, the equivalent commands are
 
 ```sh
 pnpm --filter @relayjs/desktop run package --release
@@ -205,9 +222,10 @@ bundled-runtime smoke tests on the target platform.
 The workflow retains outputs as CI artifacts. To distribute a release, publish
 the archives and checksums to the versioned directory first. Then place the
 corresponding `relayjs-desktop-<platform>-<arch>.update.json` files in the stable
-manifest directory. Platform names are `linux`, `darwin`, and `win32`.
-Manifests expire after 90 days. If you replace the signing key, distribute a
-new installation through the trusted release channel to establish the new pin.
+manifest directory. Keep each signed manifest with its versioned archive for
+first installs. Platform names are `linux`, `darwin`, and `win32`. Manifests
+expire after 90 days. If you replace the signing key, distribute the new public
+key through the independently authenticated channel used for first installs.
 
 Desktop registry and output paths must be absolute and outside the application
 installation. Installation, rollback, and removal refuse to displace a tree
