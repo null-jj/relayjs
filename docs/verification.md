@@ -60,3 +60,9 @@ and credential evidence; a Linux build or headless widget test cannot prove them
 The `.gitattributes` policy keeps tracked text files in LF form on every host.
 When changing this policy, verify a fresh checkout with `core.autocrlf=true` and
 run Biome there. A passing Linux checkout does not test Windows checkout rules.
+
+For test resources, use `deferCleanup` from `test/helpers/cleanup.js`. Register
+cleanup immediately after acquiring each directory, registry, session, stream,
+or test network. Cleanup runs in reverse order and awaits each callback, so
+Windows database handles close before their directories are removed. Register
+resources separately so one cleanup failure does not skip the remaining cleanup.

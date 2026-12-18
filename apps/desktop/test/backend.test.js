@@ -9,6 +9,7 @@ import { Readable } from 'node:stream'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { deferCleanup } from '../../../test/helpers/cleanup.js'
 import { startIpcServer } from '../backend-dist/ipc.js'
 import { encodeEvent, parseRequest } from '../backend-dist/protocol.js'
 import { DesktopSession } from '../backend-dist/session.js'
@@ -39,14 +40,14 @@ async function execute(session, operation, values) {
 }
 async function setup(t) {
   const directory = await mkdtemp(join(tmpdir(), 'relay-desktop-test-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true }))
   return directory
 }
 
 test('persistent publisher supports binary publish, fetch, trust and safe selection', async (t) => {
   const directory = await setup(t)
   let session = new DesktopSession(options(directory))
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   const created = await execute(session, 'create')
   const state = created[0]
   assert.equal(state.kind, 'state')
@@ -94,7 +95,7 @@ test('persistent publisher supports binary publish, fetch, trust and safe select
     ...options(directory),
     stateDirectory: join(directory, 'reader-settings'),
   })
-  t.after(() => reader.close())
+  deferCleanup(t, () => reader.close())
   await execute(reader, 'join', { registryKey: state.registryKey })
   await assert.rejects(
     execute(reader, 'publish', { source, name: 'blocked', version: '1' }),
@@ -111,7 +112,7 @@ test('a failed trust removal blocks sharing after desktop maintenance reopens th
     timeoutMs: 20_000,
     dialog: async (kind) => (kind === 'password' ? 'a separate recovery password' : archive),
   })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   const [{ store, identity }] = await execute(session, 'create')
   const peer = randomBytes(32).toString('hex')
   await execute(session, 'trust', { peer })
@@ -147,7 +148,7 @@ test('pipe authentication, malformed data and short-lived client protocol', asyn
       : join(directory, 'ipc.sock')
   const token = randomBytes(32).toString('hex')
   const server = await startIpcServer({ session, pipe, token })
-  t.after(() => server.close())
+  deferCleanup(t, () => server.close())
   async function raw(value) {
     return new Promise((resolve, reject) => {
       const socket = createConnection(pipe)
@@ -217,7 +218,7 @@ test('request boundary rejects invalid offsets, types and operations', () => {
 test('queued aborted requests do not mutate and session can stop seeding', async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession(options(directory))
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await execute(session, 'create')
   const controller = new AbortController()
   controller.abort(new Error('Queued cancellation'))
@@ -236,7 +237,7 @@ test('queued aborted requests do not mutate and session can stop seeding', async
     stateDirectory: join(directory, 'seeder'),
     timeoutMs: 30_000,
   })
-  t.after(() => seeder.close())
+  deferCleanup(t, () => seeder.close())
   await execute(seeder, 'create')
   assert.equal((await execute(seeder, 'seed_start'))[0].seeding, true)
   assert.equal((await execute(seeder, 'seed_stop'))[0].seeding, false)
@@ -246,14 +247,14 @@ test('queued aborted requests do not mutate and session can stop seeding', async
 test('active reader cancellation releases pending core reads before queued trust executes', async (t) => {
   const directory = await setup(t)
   const publisher = new DesktopSession(options(directory))
-  t.after(() => publisher.close())
+  deferCleanup(t, () => publisher.close())
   const key = (await execute(publisher, 'create'))[0].registryKey
   const reader = new DesktopSession({
     ...options(directory),
     stateDirectory: join(directory, 'reader-cancel'),
     timeoutMs: 30_000,
   })
-  t.after(() => reader.close())
+  deferCleanup(t, () => reader.close())
   await execute(reader, 'join', { registryKey: key })
   const controller = new AbortController()
   let started
@@ -279,7 +280,7 @@ test('active reader cancellation releases pending core reads before queued trust
 test('snapshot pages are capped at 25 and preserve independent offsets', async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession(options(directory))
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await execute(session, 'create')
   for (let i = 0; i < 27; i++)
     await execute(session, 'trust', { peer: i.toString(16).padStart(64, '0') })
@@ -294,7 +295,7 @@ test('snapshot pages are capped at 25 and preserve independent offsets', async (
 test('killing an IPC client cancels its transfer and drains a queued request', async (t) => {
   const directory = await setup(t)
   const publisher = new DesktopSession(options(directory))
-  t.after(() => publisher.close())
+  deferCleanup(t, () => publisher.close())
   const key = (await execute(publisher, 'create'))[0].registryKey
   const session = new DesktopSession({
     ...options(directory),
@@ -308,13 +309,13 @@ test('killing an IPC client cancels its transfer and drains a queued request', a
       : join(directory, 'kill.sock')
   const token = randomBytes(32).toString('hex')
   const server = await startIpcServer({ session, pipe, token })
-  t.after(() => server.close())
+  deferCleanup(t, () => server.close())
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL('../backend-dist/client.js', import.meta.url))],
     { env: { ...process.env, RELAY_DESKTOP_PIPE: pipe, RELAY_DESKTOP_TOKEN: token } },
   )
-  t.after(() => {
+  deferCleanup(t, () => {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
   })
   const started = new Promise((resolve, reject) => {
@@ -342,14 +343,14 @@ test('killing an IPC client cancels its transfer and drains a queued request', a
 test('fresh read-only seed reports cached state without waiting for an online peer', async (t) => {
   const directory = await setup(t)
   const publisher = new DesktopSession(options(directory))
-  t.after(() => publisher.close())
+  deferCleanup(t, () => publisher.close())
   const key = (await execute(publisher, 'create'))[0].registryKey
   const reader = new DesktopSession({
     ...options(directory),
     stateDirectory: join(directory, 'fresh-seeder'),
     timeoutMs: 30_000,
   })
-  t.after(() => reader.close())
+  deferCleanup(t, () => reader.close())
   await execute(reader, 'join', { registryKey: key })
   assert.equal((await execute(reader, 'seed_start'))[0].seeding, true)
   const status = (await execute(reader, 'status'))[0]
@@ -366,7 +367,7 @@ test('missing saved store can be replaced by a new explicit selection', async (t
   await session.close()
   await rm(initial, { recursive: true, force: true })
   const replacement = new DesktopSession(options(directory))
-  t.after(() => replacement.close())
+  deferCleanup(t, () => replacement.close())
   const state = (await execute(replacement, 'create', { store: join(directory, 'replacement') }))[0]
   assert.equal(state.writable, true)
   assert.equal(state.store, join(directory, 'replacement'))
@@ -410,22 +411,21 @@ test('desktop sessions replicate through isolated peers and retain persistent sh
 }, async (t) => {
   const { default: createTestnet } = await import('@hyperswarm/testnet')
   const directory = await mkdtemp(join(tmpdir(), 'relay-desktop-peers-'))
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true }))
   const network = await createTestnet(3)
+  deferCleanup(t, () => network.destroy())
   const publisher = new DesktopSession({
     stateDirectory: join(directory, 'publisher'),
     bootstrap: network.bootstrap,
     timeoutMs: 20_000,
   })
+  deferCleanup(t, () => publisher.close())
   const reader = new DesktopSession({
     stateDirectory: join(directory, 'reader'),
     bootstrap: network.bootstrap,
     timeoutMs: 20_000,
   })
-  t.after(async () => {
-    await Promise.all([publisher.close(), reader.close()])
-    await network.destroy()
-    await rm(directory, { recursive: true, force: true })
-  })
+  deferCleanup(t, () => reader.close())
 
   async function run(session, operation, values) {
     try {
@@ -480,7 +480,7 @@ test('publishing snapshot cancellation drains before queued mutations', {
 }, async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession(options(directory))
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await execute(session, 'create')
   const source = join(directory, 'large-snapshot.bin')
   const file = await open(source, 'wx')
@@ -514,7 +514,7 @@ test('desktop publish rejects a FIFO without blocking later commands', {
 }, async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession(options(directory))
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await execute(session, 'create')
   const source = join(directory, 'input.fifo')
   await new Promise((resolve, reject) => {

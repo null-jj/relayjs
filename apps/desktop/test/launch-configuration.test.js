@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { initRegistry } from '@relayjs/core'
+import { deferCleanup } from '../../../test/helpers/cleanup.js'
 import { DesktopSession } from '../backend-dist/session.js'
 import { defaultState } from '../backend-dist/state.js'
 import { userDesktopPaths } from '../release/install.mjs'
@@ -43,10 +44,10 @@ for (const platform of ['linux', 'darwin', 'win32']) {
 
 test('development startup leaves a saved, open production registry untouched', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'relay-launch-test-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true }))
   const installed = userDesktopPaths(process.platform, {}, directory)
   const registry = await initRegistry(join(directory, 'production-registry'))
-  t.after(() => registry.close())
+  deferCleanup(t, () => registry.close())
   await mkdir(installed.stateDirectory, { recursive: true })
   const original = JSON.stringify({ ...defaultState(), store: registry.state, quotaBytes: '12345' })
   const saved = join(installed.stateDirectory, 'desktop.json')
@@ -60,7 +61,7 @@ test('development startup leaves a saved, open production registry untouched', a
     home: directory,
   })
   const session = new DesktopSession(config)
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   const events = []
   await session.execute(
     {

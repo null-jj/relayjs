@@ -7,10 +7,11 @@ import test from 'node:test'
 import createTestnet from '@hyperswarm/testnet'
 import { initRegistry, joinRegistry, openRegistry } from '@relayjs/core'
 import { Writable as StreamxWritable } from 'streamx'
+import { deferCleanup } from '../../../test/helpers/cleanup.js'
 
 async function stateDirectory(t, prefix = 'pear-registry-') {
   const directory = await mkdtemp(join(tmpdir(), prefix))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true }))
   return directory
 }
 
@@ -52,6 +53,7 @@ async function eventually(predicate, milliseconds = 5_000) {
 test('persists registry identity and trusted peers with restrictive config permissions', async (t) => {
   const directory = await stateDirectory(t)
   const registry = await initRegistry(directory)
+  deferCleanup(t, () => registry.close())
   const identity = registry.identity
   const peer = 'a'.repeat(64)
 
@@ -59,6 +61,7 @@ test('persists registry identity and trusted peers with restrictive config permi
   await registry.close()
 
   const reopened = await openRegistry(directory)
+  deferCleanup(t, () => reopened.close())
   assert.equal(reopened.identity, identity)
   assert.deepEqual(reopened.trustedPeers(), [peer])
   await reopened.untrust(peer)
@@ -76,7 +79,7 @@ test('persists registry identity and trusted peers with restrictive config permi
 test('trust retries a settled connection unless trust is revoked or the registry closes', async (t) => {
   for (const action of ['retry', 'untrust', 'close']) {
     const registry = await initRegistry(await stateDirectory(t, `pear-trust-${action}-`))
-    t.after(() => registry.close())
+    deferCleanup(t, () => registry.close())
     const peer = 'a'.repeat(64)
     const attempts = []
     let settle
@@ -109,15 +112,15 @@ test('replicates blobs and manifests through exposed Corestore transports after 
   const digest = 'b'.repeat(64)
 
   const publisher = await initRegistry(publisherDirectory)
+  deferCleanup(t, () => publisher.close())
   const replica = await joinRegistry(replicaDirectory, publisher.key)
-  t.after(() => publisher.close())
-  t.after(() => replica.close())
+  deferCleanup(t, () => replica.close())
 
   await publisher.writeBlob(digest, Readable.from([blob]))
   await publisher.writeManifest('demo', '1.0.0', { name: 'demo', version: '1.0.0', sha256: digest })
 
   const unlinkPublisher = link(publisher, replica)
-  t.after(unlinkPublisher)
+  deferCleanup(t, unlinkPublisher)
   await replica.drive.update({ wait: true })
   await replica.connect({ bootstrap: [] })
   assert.deepEqual(await replica.readManifest('demo', '1.0.0'), {
@@ -129,9 +132,9 @@ test('replicates blobs and manifests through exposed Corestore transports after 
 
   await publisher.close()
   const downloader = await joinRegistry(downloaderDirectory, replica.key)
-  t.after(() => downloader.close())
+  deferCleanup(t, () => downloader.close())
   const unlinkReplica = link(replica, downloader)
-  t.after(unlinkReplica)
+  deferCleanup(t, unlinkReplica)
   await downloader.drive.update({ wait: true })
   await downloader.connect({ bootstrap: [] })
 
@@ -146,11 +149,11 @@ test('Hyperswarm requires mutual trust before it replicates and untrust disconne
 }, async (t) => {
   const directory = await stateDirectory(t, 'pear-swarm-')
   const network = await createTestnet(3)
-  t.after(() => network.destroy())
+  deferCleanup(t, () => network.destroy())
   const publisher = await initRegistry(join(directory, 'publisher'))
+  deferCleanup(t, () => publisher.close())
   const reader = await joinRegistry(join(directory, 'reader'), publisher.key)
-  t.after(() => publisher.close())
-  t.after(() => reader.close())
+  deferCleanup(t, () => reader.close())
   assert.deepEqual(reader.connectionDiagnostics(), {
     status: 'offline',
     discoveryComplete: false,
@@ -201,15 +204,15 @@ test('Hyperswarm requires mutual trust before it replicates and untrust disconne
   assert.deepEqual(reader.connectionDiagnostics().connectedPeers, [])
   await reader.close()
   const reopened = await openRegistry(join(directory, 'reader'))
-  t.after(() => reopened.close())
+  deferCleanup(t, () => reopened.close())
   assert.deepEqual(reopened.trustedPeers(), [])
 })
 
 test('Node stream adapters reject Hyperdrive write errors and premature closes', async (t) => {
   const registry = await initRegistry(await stateDirectory(t, 'pear-stream-errors-'))
-  t.after(() => registry.close())
+  deferCleanup(t, () => registry.close())
   const original = registry.drive.createWriteStream.bind(registry.drive)
-  t.after(() => {
+  deferCleanup(t, () => {
     registry.drive.createWriteStream = original
   })
 

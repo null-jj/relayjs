@@ -24,6 +24,7 @@ import {
 } from '@relayjs/core'
 import Corestore from 'corestore'
 import Hyperdrive from 'hyperdrive'
+import { deferCleanup } from '../../../test/helpers/cleanup.js'
 import { BACKUP_CHUNK_BYTES, encryptBackup } from '../dist/infrastructure/backup-format.js'
 
 const password = 'a separate recovery password'
@@ -53,7 +54,7 @@ test('Windows rejects shared registry and recovery locations before writing keys
 
 async function workspace(t) {
   const directory = await mkdtemp(join(tmpdir(), 'relay-maintenance-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true }))
   return directory
 }
 
@@ -485,7 +486,7 @@ test('cancellation after an orphan mutation cannot leave a dangling deduplicatio
   const root = await workspace(t)
   const directory = join(root, 'registry')
   let registry = await initRegistry(directory)
-  t.after(() => registry.close())
+  deferCleanup(t, () => registry.close())
   const digest = 'f'.repeat(64)
   const bytes = Buffer.from('republish after cancellation')
   await registry.writeBlob(digest, Readable.from([bytes]))

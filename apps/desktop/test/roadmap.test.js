@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { initRegistry } from '@relayjs/core'
+import { deferCleanup } from '../../../test/helpers/cleanup.js'
 import { dialogCommand } from '../backend-dist/dialogs.js'
 import { DesktopSession } from '../backend-dist/session.js'
 import { defaultState, readState, validatePreferences, writeState } from '../backend-dist/state.js'
@@ -23,7 +24,7 @@ const request = (operation, fields = {}) => ({
 })
 async function setup(t) {
   const directory = await mkdtemp(join(tmpdir(), 'relay-roadmap-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  deferCleanup(t, () => rm(directory, { recursive: true, force: true }))
   return directory
 }
 async function run(session, operation, fields) {
@@ -43,7 +44,7 @@ test('native picker paths and secrets stay out of persisted history', async (t) 
       return picked
     },
   })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   assert.equal(
     (await run(session, 'choose_source', { source: 'unfinished-relative-path' }))[0].value,
     picked,
@@ -82,7 +83,7 @@ test('failed transfer retry preserves no-overwrite and completed history', async
   const directory = await setup(t)
   const stateDirectory = join(directory, 'state')
   const session = new DesktopSession({ stateDirectory })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await run(session, 'create')
   const source = join(directory, 'file.bin')
   await writeFile(source, 'hello')
@@ -124,7 +125,7 @@ test('updates use injected authenticated provider without executing the staged f
       },
     },
   })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   assert.match((await run(session, 'update_check'))[0].message, /2.0.0/)
   assert.match((await run(session, 'update_stage'))[0].message, /installer/)
   assert.equal(staged, true)
@@ -138,7 +139,7 @@ test('desktop encrypted backup recovers publisher without persisting a passphras
   const password = 'correct horse battery staple'
   let answers = [archive, password]
   const session = new DesktopSession({ stateDirectory, dialog: async () => answers.shift() })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   const original = (await run(session, 'create')).find((event) => event.kind === 'state')
   const source = join(directory, 'file.txt')
   await writeFile(source, 'restorable')
@@ -163,7 +164,7 @@ test('desktop encrypted backup recovers publisher without persisting a passphras
 test('storage preflight failure records history and leaves the publisher usable', async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession({ stateDirectory: join(directory, 'state') })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await run(session, 'create')
   await run(session, 'preferences', { quotaBytes: '1' })
   const source = join(directory, 'input')
@@ -186,7 +187,7 @@ test('future desktop state remains untouched across multiple rejected requests',
   const bytes = JSON.stringify({ ...defaultState(), version: 99 })
   await writeFile(path, bytes)
   const session = new DesktopSession({ stateDirectory: directory })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   for (const operation of ['status', 'preferences', 'create'])
     await assert.rejects(run(session, operation), /different application version/)
   assert.equal(await readFile(path, 'utf8'), bytes)
@@ -195,7 +196,7 @@ test('future desktop state remains untouched across multiple rejected requests',
 test('wrong-store requests cannot become retryable transfers in the open registry', async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession({ stateDirectory: join(directory, 'state') })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await run(session, 'create')
   await assert.rejects(
     run(session, 'publish', {
@@ -215,7 +216,7 @@ test('wrong-store requests cannot become retryable transfers in the open registr
 test('retry refuses a replacement registry at the same directory', async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession({ stateDirectory: join(directory, 'state') })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   const store = join(directory, 'registry')
   await run(session, 'create', { store })
   await assert.rejects(
@@ -234,8 +235,8 @@ test('only one desktop session owns persisted state at a time', async (t) => {
   const directory = await setup(t)
   const first = new DesktopSession({ stateDirectory: directory })
   const second = new DesktopSession({ stateDirectory: directory })
-  t.after(() => first.close())
-  t.after(() => second.close())
+  deferCleanup(t, () => first.close())
+  deferCleanup(t, () => second.close())
   await run(first, 'status')
   await assert.rejects(
     run(second, 'preferences', { quotaBytes: '1' }),
@@ -255,7 +256,7 @@ test('desktop paths must be absolute and writable data stays outside installatio
     stateDirectory: join(directory, 'state'),
     applicationDirectory,
   })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await assert.rejects(run(session, 'create', { store: 'relative-registry' }), /absolute store/)
   await assert.rejects(
     run(session, 'create', { store: join(applicationDirectory, 'registry') }),
@@ -278,7 +279,7 @@ test('desktop paths must be absolute and writable data stays outside installatio
 test('failed settings persistence leaves the active preferences unchanged', async (t) => {
   const directory = await setup(t)
   const session = new DesktopSession({ stateDirectory: directory })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await run(session, 'status')
   const path = join(directory, 'desktop.json')
   const original = await readFile(path)
@@ -309,7 +310,7 @@ test('a portable desktop protects installed and previous app directories for eve
       return answer
     },
   })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await assert.rejects(
     run(session, 'create', { store: join(installed, 'registry') }),
     /outside the application/,
@@ -356,7 +357,7 @@ test('an unsafe saved selection can be replaced by explicitly opening a relocate
     stateDirectory,
     protectedApplicationDirectories: [previous],
   })
-  t.after(() => session.close())
+  deferCleanup(t, () => session.close())
   await assert.rejects(run(session, 'status'), /outside the application/)
   assert.equal(await readFile(path, 'utf8'), saved)
   await rename(oldStore, movedStore)
