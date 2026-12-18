@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -21,8 +22,9 @@ import {
   publishArtifact,
   restoreRegistry,
 } from '@relayjs/core'
+import Corestore from 'corestore'
 import Hyperdrive from 'hyperdrive'
-import { encryptBackup } from '../dist/infrastructure/backup-format.js'
+import { BACKUP_CHUNK_BYTES, encryptBackup } from '../dist/infrastructure/backup-format.js'
 
 const password = 'a separate recovery password'
 const peer = 'c'.repeat(64)
@@ -81,6 +83,42 @@ async function fixture(t) {
     await registry.close()
   }
 }
+
+async function snapshotStore(root, name = '.') {
+  const path = join(root, name)
+  const entry = await lstat(path)
+  if (entry.isFile()) {
+    const digest = createHash('sha256')
+      .update(await readFile(path))
+      .digest('hex')
+    return [[name, entry.mode, digest]]
+  }
+  const snapshot = [[name, entry.mode]]
+  for (const child of (await readdir(path)).sort()) {
+    snapshot.push(...(await snapshotStore(root, join(name, child))))
+  }
+  return snapshot
+}
+
+test('backup validation failure leaves the original database and WAL untouched', async (t) => {
+  const { root, directory } = await fixture(t)
+  const before = await snapshotStore(directory)
+  assert.ok(before.some(([name]) => /\d+\.log$/.test(name)))
+  const validating = t.mock.method(Corestore.prototype, 'getAuth', async function () {
+    await this.ready()
+    // Simulate a native database opener that changes a database file on failure.
+    await writeFile(join(this.storage.path, 'db', 'CURRENT'), 'damaged')
+    throw new Error('Simulated destructive database open')
+  })
+  const destination = join(root, 'unverified.relay')
+  await assert.rejects(
+    backupRegistry({ directory, destination, password }),
+    /Simulated destructive database open/,
+  )
+  assert.equal(validating.mock.callCount(), 1)
+  assert.deepEqual(await snapshotStore(directory), before)
+  await assert.rejects(lstat(destination), { code: 'ENOENT' })
+})
 
 test('encrypted backup restores the original writable publisher and artifact data', async (t) => {
   const { root, directory, key, identity, files, bytes, request, manifest } = await fixture(t)
@@ -218,7 +256,7 @@ test('registry ownership excludes another process and maintenance while the sess
 })
 
 test('all registry entry points reject a newer store schema without changing it', async (t) => {
-  const { directory, key } = await fixture(t)
+  const { root, directory, key } = await fixture(t)
   const configPath = join(directory, 'registry.json')
   const config = JSON.parse(await readFile(configPath, 'utf8'))
   const future = JSON.stringify({ ...config, version: 2 })
@@ -226,10 +264,118 @@ test('all registry entry points reject a newer store schema without changing it'
   for (const open of [openRegistry, initRegistry, (path) => joinRegistry(path, key)]) {
     await assert.rejects(open(directory), /unsupported registry schema version 2/i)
   }
+  await assert.rejects(
+    backupRegistry({ directory, destination: join(root, 'future.relay'), password }),
+    /unsupported registry schema version 2/i,
+  )
   assert.equal(await readFile(configPath, 'utf8'), future)
   await writeFile(configPath, JSON.stringify(config))
   const reopened = await openRegistry(directory)
   await reopened.close()
+})
+
+test('reader and legacy publisher and reader stores recover with their original role', async (t) => {
+  const { root, directory: publisher, key } = await fixture(t)
+  const directory = join(root, 'reader')
+  await (await joinRegistry(directory, key)).close()
+  for (const [suffix, source, writable, legacy] of [
+    ['reader', directory, false, false],
+    ['legacy-reader', directory, false, true],
+    ['legacy-publisher', publisher, true, true],
+  ]) {
+    const configPath = join(source, 'registry.json')
+    const config = JSON.parse(await readFile(configPath, 'utf8'))
+    const role = writable ? 'publisher' : 'reader'
+    if (legacy) {
+      delete config.role
+      await writeFile(configPath, JSON.stringify(config))
+    }
+    const before = await snapshotStore(source)
+    const archive = join(root, `${suffix}.relay`)
+    await backupRegistry({ directory: source, destination: archive, password })
+    assert.deepEqual(await snapshotStore(source), before)
+    const destination = join(root, `${suffix}-restored`)
+    await restoreRegistry({ archive, destination, password })
+    const recovered = await openRegistry(destination)
+    try {
+      assert.equal(recovered.key, key)
+      assert.equal(recovered.writable, writable)
+      const persisted = await readFile(join(destination, 'registry.json'), 'utf8')
+      assert.equal(JSON.parse(persisted).role, role)
+    } finally {
+      await recovered.close()
+    }
+  }
+})
+
+test('opening or backing up an existing config rejects missing registry storage', async (t) => {
+  const { root, directory, key } = await fixture(t)
+  await rm(join(directory, 'store'), { recursive: true })
+  await assert.rejects(openRegistry(directory), /missing|invalid registry storage/i)
+  await assert.rejects(joinRegistry(directory, key), /missing|invalid registry storage/i)
+  await assert.rejects(
+    backupRegistry({ directory, destination: join(root, 'missing.relay'), password }),
+    /missing|invalid registry storage/i,
+  )
+  await assert.rejects(lstat(join(directory, 'store')), { code: 'ENOENT' })
+})
+
+test('backup and restore reject a publisher database after loss of its fresh WAL', async (t) => {
+  for (const legacy of [false, true]) {
+    const { root, directory } = await fixture(t)
+    if (legacy) {
+      const configPath = join(directory, 'registry.json')
+      const config = JSON.parse(await readFile(configPath, 'utf8'))
+      delete config.role
+      await writeFile(configPath, JSON.stringify(config))
+    }
+    const database = join(directory, 'store', 'db')
+    const logs = (await readdir(database)).filter((entry) => /^\d+\.log$/.test(entry))
+    assert.equal(logs.length, 1, 'a fresh registry has a single WAL')
+    await rm(join(database, logs[0]))
+
+    // Assemble an authenticated archive from the damaged files independently of
+    // backupRegistry so restore validates it even after backup starts rejecting it.
+    async function* records(name) {
+      const path = join(directory, name)
+      const entry = await lstat(path)
+      const header = Buffer.alloc(11 + name.length)
+      header.writeUInt8(entry.isDirectory() ? 2 : 1, 0)
+      header.writeUInt16BE(name.length, 1)
+      header.writeBigUInt64BE(BigInt(entry.isDirectory() ? 0 : entry.size), 3)
+      header.write(name, 11, 'ascii')
+      yield header
+      if (entry.isFile()) {
+        const bytes = await readFile(path)
+        for (let offset = 0; offset < bytes.length; offset += BACKUP_CHUNK_BYTES) {
+          yield bytes.subarray(offset, offset + BACKUP_CHUNK_BYTES)
+        }
+      } else {
+        for (const child of await readdir(path)) {
+          if (child !== 'CORESTORE') yield* records(`${name}/${child}`)
+        }
+      }
+    }
+    async function* archiveRecords() {
+      yield* records('registry.json')
+      yield* records('store')
+    }
+    const archive = join(root, 'damaged.relay')
+    await pipeline(encryptBackup(archiveRecords(), password), createWriteStream(archive))
+    const destination = join(root, 'restored')
+    const backupDestination = join(root, 'backup.relay')
+    const damage = /missing registry core|registry publisher/i
+    await Promise.all([
+      assert.rejects(restoreRegistry({ archive, destination, password }), damage),
+      assert.rejects(
+        backupRegistry({ directory, destination: backupDestination, password }),
+        damage,
+      ),
+    ])
+    await assert.rejects(lstat(destination), { code: 'ENOENT' })
+    await assert.rejects(lstat(backupDestination), { code: 'ENOENT' })
+    await assert.rejects(openRegistry(directory), damage)
+  }
 })
 
 test('orphan cleanup defaults to dry-run and keeps content referenced by manifests', async (t) => {

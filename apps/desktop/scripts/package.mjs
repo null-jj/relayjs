@@ -9,8 +9,8 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
-import { inspectPackageTree, packageLayout } from '../release/install.mjs'
+import { basename, join, relative, resolve, sep } from 'node:path'
+import { inspectPackageTree, packageLayout, verifyDesktopPackage } from '../release/install.mjs'
 import { archiveExtension, packageName, updateAssetName } from '../release/update.mjs'
 import { backendDirectory, build, launcherBinary } from './build.mjs'
 import { appDirectory, native, run } from './native.mjs'
@@ -32,7 +32,15 @@ if (trusted) {
     throw new Error(`Trusted desktop packages must use Node.js ${version} from .node-version`)
 }
 const app = JSON.parse(await readFile(join(appDirectory, 'app.json'), 'utf8'))
-const metadata = { id: app.id, version: app.version, platform, arch, storeFormat: 1, trusted }
+const metadata = {
+  id: app.id,
+  version: app.version,
+  platform,
+  arch,
+  packageFormat: 2,
+  storeFormat: 1,
+  trusted,
+}
 const signing = signingConfiguration({ platform, release: trusted })
 const release = trusted ? releaseConfiguration({ metadata }) : undefined
 // Only this packaging process needs the manifest signing key.
@@ -84,12 +92,21 @@ try {
   for (const binary of [layout.ui, layout.launcher, layout.node]) await chmod(binary, 0o755)
   await inspectPackageTree(output)
   await keepHostPrebuilds(join(layout.backend, 'node_modules'))
-  await writeFile(join(layout.backend, 'desktop-release.json'), JSON.stringify(metadata) + '\n')
+  const coreDist = join(layout.backend, 'node_modules', '@relayjs', 'core', 'dist')
+  const coreRuntimeFiles = (await readdir(coreDist, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile() && !/\.d\.[cm]?ts$|\.map$/.test(entry.name))
+    .map((entry) => relative(coreDist, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort()
+  await writeFile(
+    join(layout.backend, 'desktop-release.json'),
+    JSON.stringify({ ...metadata, coreRuntimeFiles }) + '\n',
+  )
   if (release)
     await writeFile(
       join(layout.backend, 'release-config.json'),
       JSON.stringify(release.config) + '\n',
     )
+  await verifyDesktopPackage(output, platform, arch)
 
   const instructions =
     platform === 'win32'

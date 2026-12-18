@@ -40,6 +40,9 @@ release credentials and are not configured.
 Launch the development application manually with `pnpm run desktop:dev`. This
 builds and opens an OS window. Agents must not run it automatically. Native tests
 use a headless host with fake UI effects and never start a development server.
+Development keeps registry selection, history, logs, and updates in
+`.relayjs/desktop-development` at the repository root. It does not open the
+installed application's saved registry. Select any external store explicitly.
 
 ## Use the application
 
@@ -146,7 +149,9 @@ See [verification procedures](../../docs/verification.md) and
 [release/installation documentation](../../docs/releases.md).
 
 Enter absolute paths in desktop fields. Keep registry directories, downloaded
-files, and backups outside the installed application folder. The installer
+files, and backups outside the running application folder, the installed
+application folder, and its `.previous` copy. These paths remain protected when
+you run a portable or development build. The installer
 refuses an application tree containing registry data; move that data to a separate
 location before upgrading or uninstalling. Only one desktop session can own a
 settings directory at a time. The CLI can use a different store while the desktop

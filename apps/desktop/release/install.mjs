@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { constants } from 'node:fs'
 import {
   cp,
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readdir,
   readFile,
   realpath,
@@ -16,10 +18,28 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { compareVersions } from './update.mjs'
+import { compareVersions, versionParts } from './update.mjs'
 
 const exec = promisify(execFile)
 const transactionName = 'installer.lock'
+const backupMagic = Buffer.from('RELAYBKP')
+const essentialCoreFiles = [
+  'index.js',
+  'application/artifacts.js',
+  'domain/artifact.js',
+  'infrastructure/registry.js',
+  'infrastructure/files.js',
+  'infrastructure/backup.js',
+  'infrastructure/backup-format.js',
+  'infrastructure/maintenance.js',
+  'infrastructure/state.js',
+]
+const windowsPermissionsFile = 'infrastructure/windows-permissions.js'
+const legacyWindowsImporters = [
+  'infrastructure/registry.js',
+  'infrastructure/state.js',
+  'infrastructure/backup.js',
+]
 
 export function userDesktopPaths(platform = process.platform, env = process.env, home = homedir()) {
   if (platform === 'win32') {
@@ -58,6 +78,10 @@ function missing(error) {
   if (error.code !== 'ENOENT') throw error
 }
 
+function absentPackageFile(error) {
+  if (error.code !== 'ENOTDIR') missing(error)
+}
+
 export async function inspectPackageTree(path) {
   const info = await lstat(path)
   if (info.isDirectory()) {
@@ -70,21 +94,41 @@ export async function inspectPackageTree(path) {
         `Registry data found inside the application directory: ${path}. Move it outside before installing or uninstalling.`,
       )
     for (const name of names) await inspectPackageTree(join(path, name))
-  } else if (!info.isFile() || info.nlink !== 1) {
+    return
+  }
+  if (!info.isFile() || info.nlink !== 1)
     throw new Error(`Unexpected link or special file in the desktop package: ${path}`)
+  if (info.size < backupMagic.length) return
+
+  const file = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  )
+  try {
+    const opened = await file.stat()
+    if (!opened.isFile() || opened.nlink !== 1)
+      throw new Error(`Unexpected link or special file in the desktop package: ${path}`)
+    const header = Buffer.alloc(backupMagic.length)
+    const { bytesRead } = await file.read(header, 0, header.length, 0)
+    if (bytesRead === header.length && header.equals(backupMagic))
+      throw new Error(
+        `Encrypted registry backup found inside the application directory: ${path}. Move it outside before installing or uninstalling.`,
+      )
+  } finally {
+    await file.close()
   }
 }
 
 async function packageMetadata(root, platform, arch) {
   if (!(await lstat(root)).isDirectory())
     throw new Error('Expected a RelayJS application directory')
-  const { backend, launcher, ui, node } = packageLayout(root, platform)
-  for (const path of [launcher, ui, node, join(backend, 'desktop-release.json')]) {
-    if (!(await lstat(path)).isFile()) throw new Error('Incomplete RelayJS desktop application')
-  }
-  const meta = JSON.parse(await readFile(join(backend, 'desktop-release.json'), 'utf8'))
+  const { backend } = packageLayout(root, platform)
+  const path = join(backend, 'desktop-release.json')
+  if (!(await lstat(path).catch(missing))?.isFile())
+    throw new Error('Expected RelayJS desktop release metadata')
+  const meta = JSON.parse(await readFile(path, 'utf8'))
   if (
-    meta.id !== 'dev.relayjs.desktop' ||
+    meta?.id !== 'dev.relayjs.desktop' ||
     meta.platform !== platform ||
     meta.arch !== arch ||
     !Number.isSafeInteger(meta.storeFormat) ||
@@ -92,7 +136,85 @@ async function packageMetadata(root, platform, arch) {
   ) {
     throw new Error('Expected a RelayJS application for this platform and architecture')
   }
-  return meta
+  const packageFormat = meta.packageFormat === undefined ? 1 : meta.packageFormat
+  if (packageFormat !== 1 && packageFormat !== 2)
+    throw new Error('Unsupported RelayJS desktop package format')
+  versionParts(meta.version)
+  return { ...meta, packageFormat }
+}
+
+function coreRuntimeFiles(metadata) {
+  if (metadata.packageFormat === 1) return essentialCoreFiles
+  const entries = metadata.coreRuntimeFiles
+  if (
+    !Array.isArray(entries) ||
+    !entries.every(
+      (path) =>
+        typeof path === 'string' &&
+        path.split('/').every((part) => /^[\w-]+(?:\.[\w-]+)*$/.test(part)),
+    )
+  )
+    return
+
+  const unique = new Set(entries)
+  if (unique.size !== entries.length) return
+  if (![...essentialCoreFiles, windowsPermissionsFile].every((path) => unique.has(path))) return
+  return entries
+}
+
+async function incompletePackageFile(root, metadata) {
+  const { platform } = metadata
+  const { backend, launcher, ui, node } = packageLayout(root, platform)
+  const executables = [launcher, ui, node]
+  const core = join(backend, 'node_modules', '@relayjs', 'core')
+  const coreDist = join(core, 'dist')
+  const coreFiles = coreRuntimeFiles(metadata)
+  if (!coreFiles) return relative(root, join(backend, 'desktop-release.json')) + ' (core inventory)'
+  const legacyImporters =
+    metadata.packageFormat === 1 ? legacyWindowsImporters.map((name) => join(coreDist, name)) : []
+  const files = [
+    ...executables,
+    join(backend, 'launcher.mjs'),
+    join(backend, 'package.json'),
+    join(backend, 'release', 'install.mjs'),
+    join(backend, 'release', 'update.mjs'),
+    ...['client', 'dialogs', 'ipc', 'protocol', 'session', 'state', 'transfers'].map((name) =>
+      join(backend, 'backend-dist', `${name}.js`),
+    ),
+    join(core, 'package.json'),
+    ...coreFiles.map((name) => join(coreDist, name)),
+  ]
+  if (platform === 'darwin') files.push(join(root, 'Contents', 'Info.plist'))
+  if (metadata.packageFormat === 2) files.push(join(backend, 'release', 'launch-configuration.mjs'))
+  if (metadata.trusted) files.push(join(backend, 'release-config.json'))
+  let needsWindowsPermissions = false
+  for (const path of files) {
+    const info = await lstat(path).catch(absentPackageFile)
+    if (!info?.isFile() || !info.size) return relative(root, path)
+    if (platform !== 'win32' && executables.includes(path) && !(info.mode & 0o111))
+      return relative(root, path)
+    if (!needsWindowsPermissions && legacyImporters.includes(path)) {
+      if (info.size > 256 * 1024) return relative(root, path)
+      needsWindowsPermissions = (await readFile(path, 'utf8')).includes('windows-permissions.js')
+    }
+  }
+  if (needsWindowsPermissions) {
+    const path = join(coreDist, windowsPermissionsFile)
+    const info = await lstat(path).catch(absentPackageFile)
+    if (!info?.isFile() || !info.size) return relative(root, path)
+  }
+}
+
+async function requireCompletePackage(root, metadata) {
+  const path = await incompletePackageFile(root, metadata)
+  if (path) throw new Error(`Incomplete RelayJS desktop application at ${root}: ${path}`)
+}
+
+export async function verifyDesktopPackage(root, platform = process.platform, arch = process.arch) {
+  await inspectPackageTree(root)
+  const metadata = await packageMetadata(root, platform, arch)
+  await requireCompletePackage(root, metadata)
+  return metadata
 }
 
 async function lifecycle(stateDirectory) {
@@ -221,14 +343,18 @@ export async function changeDesktopInstallation({
       await inspectPackageTree(backup)
       previous = await packageMetadata(backup, platform, arch)
     }
-    if (action === 'rollback' && !previous)
-      throw new Error('No previous RelayJS installation is available')
-    if (action === 'rollback' && current && previous.storeFormat !== current.storeFormat)
-      throw new Error('The previous RelayJS version uses a different registry store format')
+    if (action === 'rollback') {
+      if (!previous) throw new Error('No previous RelayJS installation is available')
+      if (current && previous.storeFormat !== current.storeFormat)
+        throw new Error('The previous RelayJS version uses a different registry store format')
+      await requireCompletePackage(backup, previous)
+    }
 
     if (action === 'uninstall' && !current && !previous) return { destination, installed: false }
 
     if (action === 'install') {
+      if (!(await lstat(resolve(source))).isDirectory())
+        throw new Error('Expected a RelayJS application directory')
       source = await realpath(source)
       if (
         isWithin(destination, source) ||
@@ -236,8 +362,7 @@ export async function changeDesktopInstallation({
         isWithin(backup, source)
       )
         throw new Error('Run the installer from a separate extracted RelayJS application directory')
-      await inspectPackageTree(source)
-      const next = await packageMetadata(source, platform, arch)
+      const next = await verifyDesktopPackage(source, platform, arch)
       const baseline = current ?? previous
       if (baseline && compareVersions(next.version, baseline.version) < 0)
         throw new Error('The extracted RelayJS application is older than the installed version')
@@ -253,10 +378,14 @@ export async function changeDesktopInstallation({
       if (action === 'install') {
         const replacement = join(staging, 'replacement')
         await copyApplication(source, replacement, platform)
-        await inspectPackageTree(replacement)
-        await packageMetadata(replacement, platform, arch)
-        if (current && previous) moves.push([backup, retired])
-        if (current) moves.push([destination, backup])
+        await verifyDesktopPackage(replacement, platform, arch)
+        const keepPrevious =
+          current &&
+          previous &&
+          (await incompletePackageFile(destination, current)) &&
+          !(await incompletePackageFile(backup, previous))
+        if (current && previous && !keepPrevious) moves.push([backup, retired])
+        if (current) moves.push([destination, keepPrevious ? displaced : backup])
         moves.push([replacement, destination])
       } else if (action === 'rollback') {
         if (current) moves.push([destination, displaced])

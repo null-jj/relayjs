@@ -14,8 +14,15 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { BACKUP_CHUNK_BYTES, BackupReader, decryptBackup, encryptBackup } from './backup-format.js'
-import { openRegistry, readConfig } from './registry.js'
-import { acquireStoreLock, CONFIG_FILE, isMissing, LOCK_FILE, STORE_DIRECTORY } from './state.js'
+import { assertDatabasePresent, openRegistry, readConfig } from './registry.js'
+import {
+  acquireStoreLock,
+  CONFIG_FILE,
+  isMissing,
+  LOCK_FILE,
+  MAX_CONFIG_BYTES,
+  STORE_DIRECTORY,
+} from './state.js'
 import { assertPrivateWindowsDirectory } from './windows-permissions.js'
 
 interface BackupOptions {
@@ -33,11 +40,9 @@ const FILE = 1
 const DIRECTORY = 2
 const RECORD_BYTES = 11
 const MAX_PATH_BYTES = 4096
-const MAX_CONFIG_BYTES = 16 * 1024 * 1024
 // Corestore binds this marker to the filesystem's inode and platform. It
 // contains no signing material and is recreated when opening the staged store.
 const DEVICE_MARKER = `${STORE_DIRECTORY}/CORESTORE`
-const DATABASE_POINTER = `${STORE_DIRECTORY}/db/CURRENT`
 
 export async function backupRegistry({
   directory,
@@ -48,6 +53,7 @@ export async function backupRegistry({
   validatePassword(password)
   signal?.throwIfAborted()
   const target = await newDestination(destination)
+  await readConfig(join(resolve(directory), CONFIG_FILE))
   const lock = await acquireStoreLock(directory)
   let staging: string | undefined
   try {
@@ -55,22 +61,32 @@ export async function backupRegistry({
     if (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`)) {
       throw new Error('Backup destination must be outside the registry store')
     }
-    const config = join(lock.state, CONFIG_FILE)
-    const entry = await lstat(config)
-    if (!entry.isFile() || entry.size > MAX_CONFIG_BYTES)
-      throw new Error('Invalid registry config file')
-    await readConfig(config)
     await assertDatabasePresent(lock.state)
-
     staging = await mkdtemp(join(dirname(target), '.relay-backup-'))
     const temporary = join(staging, 'backup')
     const stats = { files: 0, bytes: 0 }
-    const records = storeRecords(lock.state, stats, signal)
-    await pipeline(
-      encryptBackup(records, password),
-      createWriteStream(temporary, { flags: 'wx', mode: 0o600 }),
-      { signal },
-    )
+    // Opening Corestore can change database files, including during failed
+    // recovery. Keep the original closed and validate a private copy instead.
+    const copy = await mkdtemp(join(lock.state, '.relay-backup-copy-'))
+    try {
+      await assertPrivateWindowsDirectory(copy)
+      const reader = new BackupReader(storeRecords(lock.state, { files: 0, bytes: 0 }, signal))
+      try {
+        await unpackRecords(reader, copy, signal)
+      } finally {
+        await reader.close()
+      }
+      const validated = await openRegistry(copy)
+      await validated.close()
+      signal?.throwIfAborted()
+      await pipeline(
+        encryptBackup(storeRecords(copy, stats, signal), password),
+        createWriteStream(temporary, { flags: 'wx', mode: 0o600 }),
+        { signal },
+      )
+    } finally {
+      await rm(copy, { recursive: true, force: true })
+    }
     const handle = await open(temporary, 'r+')
     try {
       await handle.sync()
@@ -116,7 +132,6 @@ export async function restoreRegistry({
       }
     }
 
-    await assertDatabasePresent(staging)
     const restored = await openRegistry(staging)
     await restored.close()
     signal?.throwIfAborted()
@@ -244,16 +259,6 @@ function archivePath(root: string, name: string) {
     throw new Error('Invalid path in registry backup')
   }
   return join(root, ...parts)
-}
-
-async function assertDatabasePresent(state: string) {
-  if (
-    !(await lstat(join(state, STORE_DIRECTORY))).isDirectory() ||
-    !(await lstat(join(state, STORE_DIRECTORY, 'db'))).isDirectory() ||
-    !(await lstat(join(state, DATABASE_POINTER))).isFile()
-  ) {
-    throw new Error('Invalid registry storage directory')
-  }
 }
 
 async function installRestoredStore(staging: string, target: string) {

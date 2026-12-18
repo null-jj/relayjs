@@ -8,6 +8,7 @@ declare module 'hypercore-crypto' {
   }
   const crypto: {
     keyPair(): KeyPair
+    discoveryKey(key: Buffer): Buffer
     randomBytes(size: number): Buffer
   }
   export default crypto
@@ -17,6 +18,14 @@ declare module 'corestore' {
   import type { Duplex } from 'streamx'
   export default class Corestore {
     constructor(directory: string)
+    readonly ns: Buffer
+    readonly storage: {
+      getAlias(alias: { namespace: Buffer; name: string }): Promise<Buffer | null>
+    }
+    createKeyPair(name: string): Promise<import('hypercore-crypto').KeyPair>
+    getAuth(
+      discoveryKey: Buffer,
+    ): Promise<{ manifest: { signers: { publicKey: Buffer }[] } | null } | null>
     replicate(connection: Duplex): Duplex
     replicate(initiator: boolean): Duplex
     close(): Promise<void>
@@ -41,6 +50,7 @@ declare module 'hyperdrive' {
 
   export interface Hyperblobs {
     core: {
+      writable: boolean
       has(start: number, end: number): Promise<boolean>
       clear(start: number, end: number): Promise<unknown>
     }
@@ -95,7 +105,10 @@ declare module 'hyperswarm' {
     peers: Map<string, { ban(value: boolean): void }>
     on(event: 'connection', listener: (connection: PeerConnection) => void): this
     on(event: 'error', listener: (error: Error) => void): this
-    join(topic: Buffer, options: { server: boolean; client: boolean }): unknown
+    join(
+      topic: Buffer,
+      options: { server: boolean; client: boolean },
+    ): { flushed(): Promise<boolean> }
     joinPeer(key: Buffer): void
     leavePeer(key: Buffer): void
     flush(): Promise<void>

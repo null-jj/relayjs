@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ArtifactManifest, Registry } from '@relayjs/core'
 import {
   backupRegistry,
@@ -55,7 +55,7 @@ export class DesktopSession {
   private tail: Promise<void> = Promise.resolve()
   private readonly directory: string
   private releaseState: (() => Promise<void>) | undefined
-  private readonly applicationDirectory: string | undefined
+  private readonly applicationDirectories: readonly string[]
   private state: DesktopState = defaultState()
   private readonly dialog: DialogProvider
   private readonly updater: DesktopUpdater | undefined
@@ -68,6 +68,7 @@ export class DesktopSession {
     dialog = nativeDialog,
     updater,
     applicationDirectory,
+    protectedApplicationDirectories = [],
   }: {
     stateDirectory: string
     bootstrap?: NonNullable<Parameters<Registry['connect']>[0]>['bootstrap']
@@ -75,8 +76,12 @@ export class DesktopSession {
     dialog?: DialogProvider
     updater?: DesktopUpdater
     applicationDirectory?: string
+    protectedApplicationDirectories?: readonly string[]
   }) {
-    this.applicationDirectory = applicationDirectory ? resolve(applicationDirectory) : undefined
+    this.applicationDirectories = [
+      ...protectedApplicationDirectories,
+      ...(applicationDirectory ? [applicationDirectory] : []),
+    ].map((directory) => resolve(directory))
     this.dialog = dialog
     this.updater = updater
     this.directory = resolve(stateDirectory)
@@ -216,13 +221,18 @@ export class DesktopSession {
     if (this.restored) return
     this.releaseState ??= await lockDesktopState(this.directory)
     this.state = await readState(this.directory)
+    if (request.store && ['create', 'join', 'open'].includes(request.operation)) {
+      if (!isAbsolute(request.store)) throw new Error('Enter an absolute store path')
+      await this.safeWritePath(request.store)
+      this.restored = true
+      return
+    }
     if (this.state.store && !isAbsolute(this.state.store))
       throw new Error('Saved registry path must be absolute; preserve desktop.json before recovery')
     if (this.state.store) await this.safeWritePath(this.state.store)
     this.store = this.state.store ? resolve(this.state.store) : ''
     await writeState(this.directory, this.state)
     this.restored = true
-    if (request.store && ['create', 'join', 'open'].includes(request.operation)) return
     if (this.store) this.registry = await openRegistry(this.store)
   }
   private async save(store: string) {
@@ -559,13 +569,13 @@ export class DesktopSession {
         return true
       }
       case 'restore': {
-        const archive = await this.dialog('open', signal)
-        if (!archive) return true
         if (!request.store || resolve(request.store) === this.store)
           throw new Error('Enter a new, nonexistent registry directory before restoring')
+        await this.safeWritePath(request.store)
+        const archive = await this.dialog('open', signal)
+        if (!archive) return true
         const password = await this.dialog('password', signal)
         if (!password) return true
-        await this.safeWritePath(request.store)
         await restoreRegistry({ archive, destination: resolve(request.store), password, signal })
         emit({
           kind: 'detail',
@@ -608,25 +618,16 @@ export class DesktopSession {
     }
   }
   private async safeWritePath(path: string): Promise<void> {
-    if (!this.applicationDirectory) return
-    const application = await realpath(this.applicationDirectory)
-    let existing = resolve(path)
-    while (true) {
-      try {
-        existing = await realpath(existing)
-        break
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-        const parent = dirname(existing)
-        if (parent === existing) throw error
-        existing = parent
-      }
+    if (this.applicationDirectories.length === 0) return
+    const target = await canonicalPath(path)
+    for (const directory of this.applicationDirectories) {
+      const application = await canonicalPath(directory)
+      const child = relative(application, target)
+      if (!child || (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep)))
+        throw new Error(
+          'Keep registry data and output files outside the application installation directory',
+        )
     }
-    const child = relative(application, existing)
-    if (!child || (!isAbsolute(child) && child !== '..' && !child.startsWith('..' + sep)))
-      throw new Error(
-        'Keep registry data and output files outside the application installation directory',
-      )
   }
   async close() {
     this.closed = true
@@ -636,5 +637,21 @@ export class DesktopSession {
     this.registry = undefined
     await this.releaseState?.()
     this.releaseState = undefined
+  }
+}
+
+async function canonicalPath(path: string): Promise<string> {
+  let existing = resolve(path)
+  const suffix: string[] = []
+  while (true) {
+    try {
+      return resolve(await realpath(existing), ...suffix)
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+      const parent = dirname(existing)
+      if (parent === existing) throw error
+      suffix.unshift(basename(existing))
+      existing = parent
+    }
   }
 }

@@ -1,21 +1,18 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { startIpcServer } from './backend-dist/ipc.js'
 import { DesktopSession } from './backend-dist/session.js'
 import { registerDesktopProcess } from './release/install.mjs'
+import { launcherConfiguration } from './release/launch-configuration.mjs'
 import { createDesktopUpdater } from './release/update.mjs'
 
 const resources = dirname(fileURLToPath(import.meta.url))
-const stateDirectory =
-  process.platform === 'win32'
-    ? join(process.env.APPDATA || join(homedir(), 'AppData/Roaming'), 'RelayJS')
-    : process.platform === 'darwin'
-      ? join(homedir(), 'Library/Application Support/RelayJS')
-      : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'relayjs')
+const configuration = launcherConfiguration({ resources })
+const { stateDirectory } = configuration
 
 async function smokeTest() {
   const directory = await mkdtemp(join(tmpdir(), 'relayjs-desktop-smoke-'))
@@ -79,7 +76,7 @@ async function launch() {
   const session = new DesktopSession({
     stateDirectory,
     updater,
-    applicationDirectory: resolve(resources, process.platform === 'darwin' ? '../../..' : '../..'),
+    protectedApplicationDirectories: configuration.protectedApplicationDirectories,
   })
   let server
   let child
@@ -91,17 +88,7 @@ async function launch() {
   try {
     releaseProcess = await registerDesktopProcess(stateDirectory)
     server = await startIpcServer({ session, pipe, token })
-    const uiArgument = process.argv.indexOf('--ui')
-    const binary =
-      uiArgument >= 0
-        ? resolve(process.argv[uiArgument + 1])
-        : resolve(
-            resources,
-            '../..',
-            process.platform === 'darwin' ? 'MacOS' : 'bin',
-            process.platform === 'win32' ? 'relayjs-ui.exe' : 'relayjs-ui',
-          )
-    child = spawn(binary, [], {
+    child = spawn(configuration.uiBinary, [], {
       cwd: resources,
       env: {
         ...process.env,
@@ -138,7 +125,7 @@ async function launch() {
 }
 
 try {
-  if (process.argv.includes('--smoke-test')) await smokeTest()
+  if (configuration.smokeTest) await smokeTest()
   else await launch()
 } catch (error) {
   const message = error instanceof Error ? error.stack || error.message : 'RelayJS could not start'

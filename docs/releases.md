@@ -67,6 +67,9 @@ checkout can run `pnpm run build` followed by `pnpm run start <command>` to exec
 the compiled production entry point. The `RELAY_STORE` environment variable selects a default registry; `--store PATH`
 takes precedence. The development script sets `RELAY_STORE` explicitly.
 Never point development commands at a production store when trying changes.
+The desktop development command uses `.relayjs/desktop-development` for its
+registry selection, history, logs, and updates. Installed desktop applications
+retain their platform-specific state directory.
 
 Initialize the production branch from a reviewed development commit when ready:
 
@@ -80,7 +83,22 @@ For subsequent promotions, merge reviewed development changes into `production`.
 Both branches run the verification workflow. Only tags on commits already in
 production history can publish; a tag on an unpromoted development commit fails.
 The release job uses the GitHub `production` environment. Repository environment
-rules, if configured, apply to that job.
+rules, if configured, apply to that job. Configure a no-bypass ruleset for
+release tags that forbids updates and deletion. The publication job checks the
+remote tag against the tested commit immediately before creating the release.
+Tag immutability closes the interval between that check and publication.
+The release job refuses publication if it cannot verify this policy through the
+GitHub API. The policy must be an active repository tag ruleset with no bypass
+actors or exclusions and both **Restrict updates** and **Restrict deletions**.
+It must include the exact full release ref, `refs/tags/v*`, or all tags.
+
+GitHub exposes the bypass list only to callers with ruleset write access.
+If the default workflow token cannot see that list, set `RELEASE_RULESET_TOKEN`
+in the protected `production` environment. Use a repository-scoped token with
+ruleset write visibility, such as a fine-grained token with Administration write
+permission. The verifier makes GET requests only. That token is available only
+to the policy-check step. Release publication uses the normal GitHub Actions
+token. See [GitHub's ruleset API permissions](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset).
 
 ## Cut a release
 
@@ -148,7 +166,10 @@ extracted application. On macOS, this is the directory ending in `.app`.
 
 Run the installed `.app`, `bin/relayjs.exe`, or `bin/relayjs` as appropriate.
 Installation uses a staged copy and retains one previous version on upgrades.
-A failed replacement restores the prior application. To switch back to the
+A failed replacement restores the prior application. A current installation
+with missing executables can be repaired from a complete extracted copy or
+rolled back to a complete previous copy. Incoming packages are checked for
+their startup files before the current installation is moved. To switch back to the
 retained version, close RelayJS and repeat the command from an extracted copy
 with `rollback` in place of `install`. Use `uninstall` to remove both installed
 versions. These actions preserve registries, identities, preferences, and
@@ -228,7 +249,8 @@ expire after 90 days. If you replace the signing key, distribute the new public
 key through the independently authenticated channel used for first installs.
 
 Desktop registry and output paths must be absolute and outside the application
-installation. Installation, rollback, and removal refuse to displace a tree
+installation, including its `.previous` copy. Portable and development builds
+also protect these installed paths. Installation, rollback, and removal refuse to displace a tree
 containing `.relay.lock` or a `registry.json`/`store` pair. If an older desktop
 created a registry inside its application directory, quit RelayJS and move that
 registry into a separate data directory before changing the installation. Keep

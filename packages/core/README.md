@@ -22,13 +22,19 @@ when its owner closes it or the process exits.
   config and database, including publisher signing keys, into a new AES-256-GCM
   archive. Scrypt derives the encryption key from the passphrase, which must be
   at least 12 characters and at most 1024 UTF-8 bytes. The archive path must be
-  outside the state directory.
+  outside the state directory. Backup uses temporary space inside the state
+  directory for a private copy. It checks the copy's database and publisher or
+  reader role before creating the archive, while the original database stays
+  closed.
 - `restoreRegistry({ archive, destination, password })` authenticates and opens
   a private staged copy before creating a new destination directory. The parent
   directory must exist. Corestore regenerates its device-specific
   `store/CORESTORE` marker locally. A failure installing the verified store can
   leave the newly reserved destination in place. Inspect that directory before
   reusing its path. Both backup and restore leave existing destinations intact.
+  Stores created before role metadata was added record their role after the
+  existing database is validated. A missing configured registry core blocks
+  open, backup, and restore.
 - `collectRegistryGarbage(directory)` reports orphan blobs in a publisher store.
   Set `dryRun: false` to remove their entries and clear available blocks with no
   live references. It checks every current manifest before removing data. The

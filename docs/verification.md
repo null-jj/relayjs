@@ -26,7 +26,8 @@ server. Package checks exercise the bundled Node runtime and native launcher in 
 extracted temporary application directory, without opening the UI.
 
 For manual testing, the user starts `pnpm run desktop:dev` or the extracted
-application. There is no browser URL. Use disposable registry directories and
+application. Development uses `.relayjs/desktop-development` and must leave the
+installed application's registry and preferences untouched. There is no browser URL. Use disposable registry directories and
 files; quit the application before deleting them. Do not point recovery or
 installation tests at real data.
 
@@ -55,3 +56,7 @@ accessibility names, sleep/wake, network interruption, disk-full errors, competi
 store access, and shutdown on each real target OS. Windows and macOS runtime,
 trusted signing/notarization, and these manual GUI journeys need their own host
 and credential evidence; a Linux build or headless widget test cannot prove them.
+
+The `.gitattributes` policy keeps tracked text files in LF form on every host.
+When changing this policy, verify a fresh checkout with `core.autocrlf=true` and
+run Biome there. A passing Linux checkout does not test Windows checkout rules.

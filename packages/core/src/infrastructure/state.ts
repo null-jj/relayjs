@@ -1,11 +1,12 @@
 import { constants } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
-import { chmod, lstat, mkdir, open, realpath } from 'node:fs/promises'
+import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tryLock } from 'fs-native-extensions'
 import { assertPrivateWindowsDirectory } from './windows-permissions.js'
 
 export const CONFIG_FILE = 'registry.json'
+export const MAX_CONFIG_BYTES = 16 * 1024 * 1024
 export const STORE_DIRECTORY = 'store'
 export const REGISTRY_SCHEMA_VERSION = 1
 export const LOCK_FILE = '.relay.lock'
@@ -30,6 +31,9 @@ export async function acquireStoreLock(
   await assertPrivateWindowsDirectory(requested, true)
   if (create) await mkdir(requested, { recursive: true, mode: 0o700 })
   const state = await realpath(requested)
+  if (process.platform !== 'win32' && (await stat(state)).mode & 0o022) {
+    throw new Error('Registry state directory must not be writable by other users')
+  }
   const path = join(state, LOCK_FILE)
   const handle = await open(
     path,
@@ -47,7 +51,6 @@ export async function acquireStoreLock(
         `Registry store is in use at ${state}. Close the other RelayJS session and retry.`,
       )
     }
-    if (create) await chmod(state, 0o700)
     // Keep the lock file in place so every process locks the same inode.
     heldLocks.add(handle)
     return {

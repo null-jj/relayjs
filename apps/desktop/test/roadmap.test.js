@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -289,4 +289,86 @@ test('failed settings persistence leaves the active preferences unchanged', asyn
   await writeFile(path, original)
   const prefs = (await run(session, 'status')).find((event) => event.kind === 'preferences')
   assert.equal(prefs.quotaBytes, '')
+})
+
+test('a portable desktop protects installed and previous app directories for every writable action', async (t) => {
+  const directory = await setup(t)
+  const portable = join(directory, 'portable')
+  const installed = join(directory, 'installed')
+  const previous = installed + '.previous'
+  await mkdir(portable)
+  await mkdir(previous)
+  let answer = join(previous, 'backup.relay')
+  const questions = []
+  const session = new DesktopSession({
+    stateDirectory: join(directory, 'state'),
+    applicationDirectory: portable,
+    protectedApplicationDirectories: [installed, previous],
+    dialog: async (kind) => {
+      questions.push(kind)
+      return answer
+    },
+  })
+  t.after(() => session.close())
+  await assert.rejects(
+    run(session, 'create', { store: join(installed, 'registry') }),
+    /outside the application/,
+  )
+  await assert.rejects(
+    run(session, 'create', { store: join(previous, 'registry') }),
+    /outside the application/,
+  )
+  await run(session, 'create')
+  await assert.rejects(run(session, 'backup'), /outside the application/)
+  assert.deepEqual(questions, ['save'])
+  const source = join(directory, 'input')
+  await writeFile(source, 'keep outside app folders')
+  await run(session, 'publish', { source, name: 'paths', version: '1' })
+  for (const root of [installed, previous]) {
+    await assert.rejects(
+      run(session, 'fetch', { name: 'paths', version: '1', destination: join(root, 'output') }),
+      /outside the application/,
+    )
+  }
+  answer = source
+  questions.length = 0
+  await assert.rejects(
+    run(session, 'restore', { store: join(previous, 'recovered') }),
+    /outside the application/,
+  )
+  assert.deepEqual(questions, [])
+})
+
+test('an unsafe saved selection can be replaced by explicitly opening a relocated registry', async (t) => {
+  const directory = await setup(t)
+  const previous = join(directory, 'app.previous')
+  const oldStore = join(previous, 'registry')
+  const movedStore = join(directory, 'relocated-registry')
+  const registry = await initRegistry(oldStore)
+  const key = registry.key
+  await registry.close()
+  const stateDirectory = join(directory, 'state')
+  await mkdir(stateDirectory)
+  const path = join(stateDirectory, 'desktop.json')
+  const saved = JSON.stringify({ ...defaultState(), store: oldStore })
+  await writeFile(path, saved)
+  const session = new DesktopSession({
+    stateDirectory,
+    protectedApplicationDirectories: [previous],
+  })
+  t.after(() => session.close())
+  await assert.rejects(run(session, 'status'), /outside the application/)
+  assert.equal(await readFile(path, 'utf8'), saved)
+  await rename(oldStore, movedStore)
+  await assert.rejects(
+    run(session, 'open', { store: join(directory, 'missing') }),
+    /No registry initialized/,
+  )
+  assert.equal(await readFile(path, 'utf8'), saved)
+  const state = (await run(session, 'open', { store: movedStore })).find(
+    (event) => event.kind === 'state',
+  )
+  assert.equal(state.registryKey, key)
+  assert.equal(state.writable, true)
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).store, movedStore)
 })

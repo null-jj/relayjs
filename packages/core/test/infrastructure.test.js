@@ -177,6 +177,7 @@ test('Hyperswarm requires mutual trust before it replicates and untrust disconne
   assert.deepEqual(await reader.readManifest('private', '1'), { name: 'private', version: '1' })
   assert.ok(publisher._swarm.connections.size > 0)
   assert.ok(reader._swarm.connections.size > 0)
+  await eventually(() => reader.connectionDiagnostics().discoveryComplete)
   assert.deepEqual(reader.connectionDiagnostics(), {
     status: 'connected',
     discoveryComplete: true,

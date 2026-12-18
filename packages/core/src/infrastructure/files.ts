@@ -88,6 +88,8 @@ export function createFileAccess({ signal }: TransferOptions = {}): FileAccess {
     },
 
     async exportVerified(readable, destination, manifest, { signal } = {}) {
+      // The stream can fail before staging finishes and pipeline can observe it.
+      readable.once('error', () => {})
       let directory: string | undefined
       try {
         if (!destination) throw new Error('An output path is required')
@@ -95,6 +97,7 @@ export function createFileAccess({ signal }: TransferOptions = {}): FileAccess {
         const target = resolve(destination)
         await mkdir(dirname(target), { recursive: true })
         directory = await mkdtemp(join(dirname(target), '.pear-artifact-fetch-'))
+        if (readable.errored) throw readable.errored
         const temporary = join(directory, 'download')
         await pipeline(
           readable,

@@ -6,10 +6,13 @@ import type { ArtifactManifest } from '../domain/artifact.js'
 
 interface RegistryConfig {
   version: typeof REGISTRY_SCHEMA_VERSION
+  role?: RegistryRole
   registryKey: string
   identity: { publicKey: string; secretKey: string }
   trustedPeers: string[]
 }
+
+type RegistryRole = 'publisher' | 'reader'
 
 interface RegistryOptions {
   state: string
@@ -20,7 +23,8 @@ interface RegistryOptions {
   lock: StoreLock
 }
 
-import { lstat, open, readFile, rename, rm } from 'node:fs/promises'
+import { renameSync } from 'node:fs'
+import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -33,6 +37,8 @@ import {
   acquireStoreLock,
   CONFIG_FILE,
   isMissing,
+  LOCK_FILE,
+  MAX_CONFIG_BYTES,
   REGISTRY_SCHEMA_VERSION,
   STORE_DIRECTORY,
 } from './state.js'
@@ -62,37 +68,74 @@ async function loadRegistry(
   mode: 'init' | 'join' | 'open',
   registryKey?: string,
 ) {
-  if (mode === 'open' && !(await readConfigIfPresent(join(resolve(directory), CONFIG_FILE))))
-    throw missingRegistry(resolve(directory))
   const key = mode === 'join' ? hexKey(registryKey, 'registry key') : undefined
-  const lock = await acquireStoreLock(directory, { create: true })
-  let registry: Registry | undefined
+  const state = resolve(directory)
+  const existing = await checkRegistryDirectory(state, mode, key)
+  const lock = await acquireStoreLock(state, { create: !existing })
+  const configPath = join(lock.state, CONFIG_FILE)
+  const storage = join(lock.state, STORE_DIRECTORY)
+  let opened: Awaited<ReturnType<typeof openStore>> | undefined
+  let createdStore = false
+  let createdConfig = false
   try {
-    const configPath = join(lock.state, CONFIG_FILE)
-    const config = await readConfigIfPresent(configPath)
-    if (mode === 'init' && config) {
-      throw new Error('Registry is already initialized in this state directory')
+    const config = await checkRegistryDirectory(lock.state, mode, key)
+    if (!config) {
+      await mkdir(storage, { mode: 0o700 })
+      createdStore = true
     }
-    if (mode === 'open' && !config) {
-      throw missingRegistry(lock.state)
-    }
-    if (key && config && config.registryKey !== key.toString('hex')) {
-      throw new Error('State directory belongs to a different registry')
-    }
-
-    registry = await createRegistry(
-      lock,
-      config ? identityFromConfig(config) : crypto.keyPair(),
+    const identity = config ? identityFromConfig(config) : crypto.keyPair()
+    opened = await openStore(
+      lock.state,
       config ? hexKey(config.registryKey, 'registry key') : key,
-      config?.trustedPeers,
+      config,
     )
-    if (!config) await writeNewConfig(configPath, configFor(registry))
+    const registry = new Registry({
+      state: lock.state,
+      ...opened,
+      identity,
+      trustedPeers: config?.trustedPeers ?? [],
+      lock,
+    })
+    if (!config) {
+      await writeConfig(configPath, configFor(registry), { create: true })
+      createdConfig = true
+    } else if (!config.role) {
+      await writeConfig(configPath, { ...config, role: roleFor(registry) })
+    }
+    await chmod(lock.state, 0o700)
     return registry
   } catch (error) {
-    if (registry) await registry.close().catch(() => {})
-    else await lock.release()
+    if (opened) await closeStore(opened)
+    try {
+      if (createdConfig) await rm(configPath)
+      if (createdStore) await rm(storage, { recursive: true })
+    } finally {
+      await lock.release()
+    }
     throw error
   }
+}
+
+async function checkRegistryDirectory(state: string, mode: 'init' | 'join' | 'open', key?: Buffer) {
+  const config = await readConfigIfPresent(join(state, CONFIG_FILE))
+  if (config) {
+    if (mode === 'init') {
+      throw new Error('Registry is already initialized in this state directory')
+    }
+    if (key && config.registryKey !== key.toString('hex')) {
+      throw new Error('State directory belongs to a different registry')
+    }
+    await assertDatabasePresent(state)
+  } else {
+    if (mode === 'open') throw missingRegistry(state)
+    const entries = await readdir(state).catch((error) => {
+      if (isMissing(error)) return []
+      throw error
+    })
+    if (entries.some((entry) => entry !== LOCK_FILE))
+      throw new Error('Registry state directory must be empty before setup')
+  }
+  return config
 }
 
 function missingRegistry(state: string): Error {
@@ -103,31 +146,62 @@ function missingRegistry(state: string): Error {
   )
 }
 
-async function createRegistry(
-  lock: StoreLock,
-  identity: KeyPair,
-  key?: Buffer,
-  trustedPeers: string[] = [],
-) {
-  const { state } = lock
+export async function assertDatabasePresent(state: string) {
   const storage = join(state, STORE_DIRECTORY)
   try {
-    if (!(await lstat(storage)).isDirectory()) throw new Error('Invalid registry storage directory')
+    if (
+      (await lstat(storage)).isDirectory() &&
+      (await lstat(join(storage, 'db'))).isDirectory() &&
+      (await lstat(join(storage, 'db', 'CURRENT'))).isFile()
+    )
+      return
   } catch (error) {
     if (!isMissing(error)) throw error
   }
-  const store = new Corestore(storage)
-  let drive: Hyperdrive | undefined
+  throw new Error('Missing or invalid registry storage directory')
+}
 
+async function openStore(state: string, key?: Buffer, config?: RegistryConfig | null) {
+  const store = new Corestore(join(state, STORE_DIRECTORY))
+  let drive: Hyperdrive | undefined
   try {
+    let localPublisher = false
+    if (config && key) {
+      const discoveryKey = crypto.discoveryKey(key)
+      const auth = await store.getAuth(discoveryKey)
+      if (!auth) {
+        throw new Error('Missing registry core in existing storage')
+      }
+      // Legacy configurations have no role. Corestore names only the local
+      // publisher's metadata core "db", even when the reader has synced it.
+      const localCore = await store.storage.getAlias({ namespace: store.ns, name: 'db' })
+      localPublisher = localCore?.equals(discoveryKey) ?? false
+      if (!config.role && !localPublisher) {
+        const signer = auth.manifest?.signers[0]?.publicKey
+        localPublisher = signer?.equals((await store.createKeyPair('db')).publicKey) ?? false
+      }
+    }
     drive = new Hyperdrive(store, key)
     await drive.ready()
-    return new Registry({ state, store, drive, identity, trustedPeers, lock })
+    if ((config?.role === 'publisher' || localPublisher) && !drive.writable) {
+      throw new Error('Registry publisher signing state is missing')
+    }
+    if (config?.role === 'reader' && drive.writable) {
+      throw new Error('Registry storage role does not match the configured reader')
+    }
+    if (drive.writable && !(await drive.getBlobs()).core.writable) {
+      throw new Error('Registry publisher blob signing state is missing')
+    }
+    return { store, drive }
   } catch (error) {
-    await drive?.close().catch(() => {})
-    await store.close().catch(() => {})
+    await closeStore({ store, drive })
     throw error
   }
+}
+
+async function closeStore({ store, drive }: { store: Corestore; drive?: Hyperdrive }) {
+  await drive?.close().catch(() => {})
+  await store.close()
 }
 
 export class Registry implements RegistryPort {
@@ -148,6 +222,9 @@ export class Registry implements RegistryPort {
   readonly #lock: StoreLock
   #closing: Promise<void> | undefined
   #configWrite: Promise<void> = Promise.resolve()
+  #storeWrite: Promise<void> = Promise.resolve()
+  readonly #writeAbort = new AbortController()
+  #pendingGrants = new Map<string, Promise<void>>()
 
   constructor({ state, store, drive, identity, trustedPeers, lock }: RegistryOptions) {
     this.state = state
@@ -195,16 +272,45 @@ export class Registry implements RegistryPort {
     const data = Buffer.from(JSON.stringify(manifest))
     if (data.byteLength > MAX_MANIFEST_BYTES)
       throw new Error('Manifest exceeds the maximum allowed size')
-    await this.drive.put(path, data)
+    await this.#queueStoreWrite(async () => {
+      if (await this.drive.entry(path, { wait: false })) {
+        throw new Error(`${name}@${version} already exists; publish a new version`)
+      }
+      await this.drive.put(path, data)
+    })
   }
 
   async writeBlob(id: string, readable: Readable) {
     this._assertWritable()
-    const destination = this.drive.createWriteStream(blobPath(id), { dedup: true })
-    // Hyperdrive exposes streamx streams. Adapt them before handing the stream
-    // to Node's pipeline; passing a streamx Writable directly to pipeline can
-    // crash Node in some supported dependency combinations.
-    await pipeline(readable, asNodeWritable(destination))
+    const path = blobPath(id)
+    // The source can fail while waiting for another write. Pipeline will still
+    // reject with the stream's stored error when it takes ownership.
+    readable.once('error', () => {})
+    try {
+      await this.#queueStoreWrite(async () => {
+        if (readable.errored) throw readable.errored
+        const destination = this.drive.createWriteStream(path, { dedup: true })
+        // Hyperdrive exposes streamx streams. Adapt them before handing the
+        // stream to Node's pipeline, which expects Node's Writable behavior.
+        await pipeline(readable, asNodeWritable(destination), { signal: this.#writeAbort.signal })
+      })
+    } catch (error) {
+      readable.destroy()
+      throw error
+    }
+  }
+
+  #queueStoreWrite(write: () => Promise<void>) {
+    // Hyperblobs calculates block offsets while writing, so blob streams and
+    // manifest inserts must share the same write queue.
+    const operation = this.#storeWrite
+      .catch(() => {})
+      .then(() => {
+        this._assertOpen()
+        return write()
+      })
+    this.#storeWrite = operation
+    return operation
   }
 
   readBlob(id: string) {
@@ -227,8 +333,36 @@ export class Registry implements RegistryPort {
   async trust(peerHex: string) {
     this._assertOpen()
     const peer = hexKey(peerHex, 'peer identity').toString('hex')
-    this._trusted.add(peer)
-    await this._saveTrust()
+    const existing = this.#pendingGrants.get(peer)
+    if (existing) return existing
+    const isCurrent = () => this.#pendingGrants.get(peer) === pending
+    const assertCurrent = () => {
+      this._assertOpen()
+      if (!isCurrent()) throw new Error('Trust grant was superseded by a revocation')
+    }
+    const pending = this.#queueConfigWrite(async () => {
+      assertCurrent()
+      const config = await readConfig(this._configPath)
+      assertCurrent()
+      config.trustedPeers = [...new Set([...this._trusted, peer])].sort()
+      await writeConfig(this._configPath, config, {
+        replace: (temporary) => {
+          // Keep the final revocation check, durable commit, and live grant
+          // in the same turn so an untrust cannot interleave with the rename.
+          assertCurrent()
+          renameSync(temporary, this._configPath)
+          this._trusted.add(peer)
+        },
+      })
+      if (isCurrent() && !this._closed) this.#connectTrustedPeer(peer)
+    }).finally(() => {
+      if (isCurrent()) this.#pendingGrants.delete(peer)
+    })
+    this.#pendingGrants.set(peer, pending)
+    return pending
+  }
+
+  #connectTrustedPeer(peer: string) {
     // A previous firewall rejection leaves a Hyperswarm PeerInfo banned. Make
     // an explicit trust effective immediately, including in a long-running
     // seed process, and ask the swarm to reconnect to the newly trusted peer.
@@ -251,13 +385,18 @@ export class Registry implements RegistryPort {
   async untrust(peerHex: string) {
     this._assertOpen()
     const peer = hexKey(peerHex, 'peer identity').toString('hex')
+    this.#pendingGrants.delete(peer)
     this._trusted.delete(peer)
     this._swarm?.leavePeer(Buffer.from(peer, 'hex'))
     for (const connection of this._swarm?.connections || []) {
       if (connection.remotePublicKey?.toString('hex') === peer) connection.destroy()
     }
     try {
-      await this._saveTrust()
+      await this.#queueConfigWrite(async () => {
+        const config = await readConfig(this._configPath)
+        config.trustedPeers = this.trustedPeers()
+        await writeConfig(this._configPath, config)
+      })
     } catch (cause) {
       throw new Error(
         'Peer blocked for this session, but trust removal could not be saved. Retry before restarting RelayJS.',
@@ -321,10 +460,11 @@ export class Registry implements RegistryPort {
       core.removeListener('peer-add', onPeer)
       done()
     }
-    swarm.join(this.drive.discoveryKey, { server: true, client: true })
+    const discovery = swarm.join(this.drive.discoveryKey, { server: true, client: true })
     this._swarm = swarm
-    swarm.flush().then(
-      () => {
+    discovery.flushed().then(
+      (complete) => {
+        if (!complete || this._swarm !== swarm) return
         this._initialDiscoveryDone = true
         this._releaseFindingPeer()
       },
@@ -353,11 +493,13 @@ export class Registry implements RegistryPort {
 
   async #close() {
     this._closed = true
+    this.#writeAbort.abort()
     const swarm = this._swarm
     this._swarm = null
     this._doneFindingPeer?.()
     this._doneFindingPeer = null
     if (swarm) await swarm.destroy().catch(() => {})
+    await this.#storeWrite.catch(() => {})
     await this.drive.close().catch(() => {})
     await this.#configWrite.catch(() => {})
     try {
@@ -371,15 +513,10 @@ export class Registry implements RegistryPort {
     await this.#lock.release()
   }
 
-  _saveTrust() {
-    this.#configWrite = this.#configWrite
-      .catch(() => {})
-      .then(async () => {
-        const config = await readConfig(this._configPath)
-        config.trustedPeers = this.trustedPeers()
-        await writeConfig(this._configPath, config)
-      })
-    return this.#configWrite
+  #queueConfigWrite(write: () => Promise<void>) {
+    const operation = this.#configWrite.catch(() => {}).then(write)
+    this.#configWrite = operation
+    return operation
   }
 
   _assertWritable() {
@@ -406,6 +543,7 @@ export class Registry implements RegistryPort {
 function configFor(registry: Registry): RegistryConfig {
   return {
     version: REGISTRY_SCHEMA_VERSION,
+    role: roleFor(registry),
     registryKey: registry.key,
     identity: {
       publicKey: registry._identity.publicKey.toString('hex'),
@@ -413,6 +551,10 @@ function configFor(registry: Registry): RegistryConfig {
     },
     trustedPeers: [],
   }
+}
+
+function roleFor(registry: { writable: boolean }): RegistryRole {
+  return registry.writable ? 'publisher' : 'reader'
 }
 
 function identityFromConfig(config: RegistryConfig) {
@@ -432,6 +574,9 @@ async function readConfigIfPresent(path: string) {
 }
 
 export async function readConfig(path: string): Promise<RegistryConfig> {
+  const entry = await lstat(path)
+  if (!entry.isFile() || entry.size > MAX_CONFIG_BYTES)
+    throw new Error('Invalid registry config file')
   const data = await readFile(path, 'utf8')
   let input: unknown
   try {
@@ -446,6 +591,7 @@ export async function readConfig(path: string): Promise<RegistryConfig> {
   }
   if (
     config.version !== REGISTRY_SCHEMA_VERSION ||
+    (config.role !== undefined && config.role !== 'publisher' && config.role !== 'reader') ||
     !Array.isArray(config.trustedPeers) ||
     !config.identity ||
     typeof config.identity !== 'object'
@@ -463,36 +609,44 @@ export async function readConfig(path: string): Promise<RegistryConfig> {
   )
   return {
     version: REGISTRY_SCHEMA_VERSION,
+    role: config.role,
     registryKey,
     identity: { publicKey, secretKey: identity.secretKey },
     trustedPeers,
   }
 }
 
-async function writeNewConfig(path: string, config: RegistryConfig) {
-  const handle = await open(path, 'wx', 0o600)
-  try {
-    await handle.writeFile(JSON.stringify(config, null, 2) + '\n', 'utf8')
-    await handle.chmod(0o600)
-  } finally {
-    await handle.close()
+async function writeConfig(
+  path: string,
+  config: RegistryConfig,
+  { create = false, replace }: { create?: boolean; replace?: (temporary: string) => void } = {},
+) {
+  let contents = `${JSON.stringify(config, null, 2)}\n`
+  if (Buffer.byteLength(contents) > MAX_CONFIG_BYTES) {
+    contents = JSON.stringify(config)
+    if (Buffer.byteLength(contents) > MAX_CONFIG_BYTES)
+      throw new Error('Registry config exceeds the maximum allowed size')
   }
-}
-
-async function writeConfig(path: string, config: RegistryConfig) {
-  const temporary = `${path}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
+  const temporary = create
+    ? path
+    : `${path}.${process.pid}.${crypto.randomBytes(8).toString('hex')}.tmp`
   const handle = await open(temporary, 'wx', 0o600)
+  let saved = false
   try {
     try {
-      await handle.writeFile(JSON.stringify(config, null, 2) + '\n', 'utf8')
+      await handle.writeFile(contents, 'utf8')
       await handle.chmod(0o600)
       await handle.sync()
     } finally {
       await handle.close()
     }
-    await rename(temporary, path)
+    if (!create) {
+      if (replace) replace(temporary)
+      else await rename(temporary, path)
+    }
+    saved = true
   } finally {
-    await rm(temporary, { force: true })
+    if (!saved) await rm(temporary, { force: true })
   }
 }
 
